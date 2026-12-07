@@ -1,0 +1,10 @@
+g++ -std=c++17 -O2 -Wall src\main.cpp -o parser.exe
+
+.\parser.exe --bom
+
+
+
+cmake -B build
+cmake --build build
+
+.\build\price_parser.exe --bom

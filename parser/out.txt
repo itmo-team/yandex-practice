@@ -1,0 +1,36 @@
+﻿Компания,Операция,Исходная цена,Тип цены,Мин,Макс,Единица,Условия,Источник,Дата сбора,Примечания
+Dentaplan,Лечение кариеса,от 9 700₽,от,9700,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Лечение кариесa
+Dentaplan,Реставрация зубов,от 13 500 ₽,от,13500,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,
+Dentaplan,Лечение зубов под микроскопом,от 11 200 ₽,от,11200,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,не в словаре
+Dentaplan,Лечение кариеса,от 8 500 ₽,от,8500,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Лечение пришеечного кариеса
+Dentaplan,Лечение кариеса,от 8 500 ₽,от,8500,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Клиновидный дефект зубов
+Dentaplan,Скол зуба,от 11 200 ₽,от,11200,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,не в словаре
+Dentaplan,Лечение кисты зуба,от 32 600 ₽,от,32600,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,не в словаре
+Dentaplan,Реставрация зубов,от 13 500 ₽,от,13500,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Композитная реставрация зубов
+Dentaplan,Лечение десен,от 10 500 ₽,от,10500,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,
+Dentaplan,Гранулема зуба,от 32 600 ₽,от,32600,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,не в словаре
+Dentaplan,Реставрация зубов,от 11 200 ₽,от,11200,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Наращивание зубов
+Dentaplan,Лечение кариеса,от 9 700 ₽,от,9700,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Световая пломба
+Dentaplan,Лечение кариеса,от 15 000 ₽,от,15000,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Пломба на передний зуб
+Dentaplan,Установка виниров,от 15 000 ₽,от,15000,,1 зуб,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Композитные виниры
+Dentaplan,Перикоронит зуба,от 6 000 ₽,от,6000,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,не в словаре
+Dentaplan,Лечение десен,от 8 700 ₽,от,8700,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,Гингивит зуба
+Dentaplan,Сплинт-терапия,от 60 000 ₽,от,60000,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,не в словаре
+Dentaplan,Шинирование зубов,от 8 500 ₽,от,8500,,unknown,unknown,https://dentaplan.ru/uslugi/lechenie-zubov/lechenie-kariesa/,07.12.2026,не в словаре
+Stomcenter,Имплантация зубов,от 35500 руб.,от,35500,,1 имплант,под ключ,https://stomcenter.ru/uslugi/,07.12.2026,Имплантация зубов под ключ
+Stomcenter,Протезирование зубов,от 28000 руб.,от,28000,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,Протезирование зубов в Санкт-Петербурге
+Stomcenter,Лечение зубов в Санкт-Петербурге,от 7500 руб.,от,7500,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,не в словаре
+Stomcenter,Лечение десен,от 1500 руб.,от,1500,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,Пародонтология (лечение десен)
+Stomcenter,Удаление зуба,от 6500 руб.,от,6500,,1 зуб,unknown,https://stomcenter.ru/uslugi/,07.12.2026,Удаление зубов
+Stomcenter,Установка виниров,47 000,точная,47000,47000,1 зуб,под ключ,https://stomcenter.ru/uslugi/,07.12.2026,Установка виниров под ключ
+Stomcenter,Детская стоматология,от 1800 руб.,от,1800,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,не в словаре
+Stomcenter,Установка коронки,от 31000 руб.,от,31000,,1 зуб,unknown,https://stomcenter.ru/uslugi/,07.12.2026,Установка коронки на зуб
+Stomcenter,Эстетическая стоматология,от 4100 руб.,от,4100,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,не в словаре
+Stomcenter,Диагностика зубов,от 650 руб.,от,650,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,не в словаре
+Stomcenter,ЛОР-отделение,от 2700 руб.,от,2700,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,не в словаре
+Stomcenter,Консультация стоматолога,от 1800 руб.,от,1800,,1 приём,unknown,https://stomcenter.ru/uslugi/,07.12.2026,
+Stomcenter,Лечение зубов под общим наркозом,25 000,точная,25000,25000,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,не в словаре
+Stomcenter,Ортодонтия,от 52200 руб.,от,52200,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,не в словаре
+Stomcenter,Гигиена полости рта,10 800,точная,10800,10800,1 челюсть,unknown,https://stomcenter.ru/uslugi/,07.12.2026,Профессиональная чистка зубов
+Stomcenter,Хирургическая стоматология,от 1800 руб.,от,1800,,unknown,unknown,https://stomcenter.ru/uslugi/,07.12.2026,не в словаре
+Stomcenter,Консультация стоматолога,от 1800 ₽,от,1800,,1 приём,unknown,https://stomcenter.ru/uslugi/,07.12.2026,Осмотр и консультации у специалистов центра
