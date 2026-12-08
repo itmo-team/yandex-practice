@@ -1,0 +1,3 @@
+source_id,url,city,company_group,discovery_method
+astar-prices,https://www.a-star.ru/tseny/,Москва,astar,case_example
+techlab-washers,https://lab-techno.ru/remont/stiralnyh-mashin/,Москва,techlab,case_example
