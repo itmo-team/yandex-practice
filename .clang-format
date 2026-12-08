@@ -1,0 +1,12 @@
+BasedOnStyle: Google
+IndentWidth: 4
+NamespaceIndentation: All
+AccessModifierOffset: 0
+
+AlignAfterOpenBracket: AlwaysBreak
+AllowAllParametersOfDeclarationOnNextLine: false
+AllowShortFunctionsOnASingleLine: Empty
+BinPackParameters: false
+
+DerivePointerAlignment: false
+PointerAlignment: Left

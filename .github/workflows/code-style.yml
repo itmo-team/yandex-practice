@@ -1,0 +1,23 @@
+name: Google Code Style
+
+on:
+  pull_request:
+  push:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  clang-format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check C++ formatting
+        shell: bash
+        run: |
+          git ls-files -z -- '*.cpp' '*.h' '*.hpp' |
+            xargs -0 -r clang-format-18 --style=file:.clang-format --dry-run --Werror --
