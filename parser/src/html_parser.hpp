@@ -17,7 +17,6 @@ struct HtmlLine {
 
 struct PageMetadata {
     std::string source_url;
-    std::string company;
     std::string title;
     std::string h1;
 };
@@ -30,7 +29,9 @@ struct ParsedHtml {
 namespace detail {
 
 inline bool is_skip_tag(const std::string& tag) {
-    return tag == "noscript" || tag == "svg" || tag == "template";
+    // del/s/strike пропускаем, чтобы старая зачёркнутая цена не перекрывала актуальную
+    return tag == "noscript" || tag == "svg" || tag == "template" ||
+           tag == "del" || tag == "s" || tag == "strike";
 }
 
 inline bool is_noise_tag(const std::string& tag) {
@@ -101,7 +102,6 @@ inline std::string extract_saved_url_comment(const std::string& html) {
     std::string head_part = html.substr(0, std::min<size_t>(html.size(), 4096));
     std::string low = text_utils::ascii_lower(head_part);
 
-    // Chrome/Edge: <!-- saved from url=(0049)https://... -->
     size_t pos = low.find("saved from url=");
     if (pos != std::string::npos) {
         size_t rparen = head_part.find(')', pos);
@@ -118,7 +118,6 @@ inline std::string extract_saved_url_comment(const std::string& html) {
         }
     }
 
-    // Пользовательский комментарий <!-- source: https://... -->
     pos = low.find("source:");
     if (pos != std::string::npos) {
         size_t u_start = pos + 7;
@@ -133,57 +132,6 @@ inline std::string extract_saved_url_comment(const std::string& html) {
     }
 
     return "";
-}
-
-inline std::string capitalize_ascii(const std::string& s) {
-    if (s.empty()) return s;
-    std::string out = text_utils::ascii_lower(s);
-    if (out[0] >= 'a' && out[0] <= 'z') {
-        out[0] = static_cast<char>(out[0] - 'a' + 'A');
-    }
-    return out;
-}
-
-inline std::string host_from_url(const std::string& url) {
-    size_t p = url.find("://");
-    if (p == std::string::npos) return "";
-    size_t start = p + 3;
-    size_t end = url.find_first_of("/?#:", start);
-    std::string host = text_utils::ascii_lower(
-        end == std::string::npos ? url.substr(start) : url.substr(start, end - start)
-    );
-    if (host.rfind("www.", 0) == 0) host = host.substr(4);
-    return host;
-}
-
-inline std::string company_from_host_or_meta(const std::string& host,
-                                             const std::string& og_site_name,
-                                             const std::string& title,
-                                             const std::string& filename_stem) {
-    std::string clean_site = text_utils::collapse_spaces(text_utils::decode_html_entities(og_site_name));
-    if (!clean_site.empty() && text_utils::utf8_char_count(clean_site) <= 35 &&
-        clean_site.find(" - ") == std::string::npos && clean_site.find(" | ") == std::string::npos) {
-        return clean_site;
-    }
-
-    if (!host.empty()) {
-        std::string norm_title = text_utils::normalize_for_match(title);
-        if (host.find("stomcenter") != std::string::npos &&
-            (norm_title.find("primed") != std::string::npos || norm_title.find("праймед") != std::string::npos)) {
-            return "Primed";
-        }
-        size_t dot = host.find('.');
-        std::string brand = (dot != std::string::npos) ? host.substr(0, dot) : host;
-        if (!brand.empty()) return capitalize_ascii(brand);
-    }
-
-    if (!filename_stem.empty()) {
-        size_t us = filename_stem.find('_');
-        std::string part = (us != std::string::npos && us > 1) ? filename_stem.substr(0, us) : filename_stem;
-        return capitalize_ascii(part);
-    }
-
-    return "unknown";
 }
 
 inline size_t skip_rawtext_tag_body(const std::string& html, size_t start_pos, const std::string& tag) {
@@ -206,15 +154,13 @@ inline size_t skip_rawtext_tag_body(const std::string& html, size_t start_pos, c
 }
 
 inline ParsedHtml parse_impl(const std::string& html,
-                             const std::string& filename_for_source,
-                             const std::string& filename_stem,
+                             const std::string& fallback_source,
                              bool skip_nav_footer) {
     ParsedHtml result;
 
     std::string saved_url = extract_saved_url_comment(html);
     std::string canonical_url;
     std::string og_url;
-    std::string og_site_name;
 
     int skip_depth = 0;
     int noise_depth = 0;
@@ -267,11 +213,8 @@ inline ParsedHtml parse_impl(const std::string& html,
                 if (quote != 0) {
                     if (c == quote) quote = 0;
                 } else {
-                    if ((c == '"' || c == '\'') && last_non_space == '=') {
-                        quote = c;
-                    } else if (c == '>') {
-                        break;
-                    }
+                    if ((c == '"' || c == '\'') && last_non_space == '=') quote = c;
+                    else if (c == '>') break;
                 }
                 if (!text_utils::is_ascii_space(c)) last_non_space = c;
                 ++j;
@@ -299,7 +242,6 @@ inline ParsedHtml parse_impl(const std::string& html,
             std::string attrs = (name_end < t_trim.size()) ? t_trim.substr(name_end) : "";
             if (is_void_tag(tag)) is_self_closing = true;
 
-            // Метаданные из <head>
             if (!is_closing) {
                 if (tag == "link") {
                     std::string rel = text_utils::ascii_lower(get_attr(attrs, "rel"));
@@ -308,29 +250,15 @@ inline ParsedHtml parse_impl(const std::string& html,
                     }
                 } else if (tag == "meta") {
                     std::string prop = text_utils::ascii_lower(get_attr(attrs, "property"));
-                    std::string name = text_utils::ascii_lower(get_attr(attrs, "name"));
                     std::string content = text_utils::trim(get_attr(attrs, "content"));
                     if (prop == "og:url" && og_url.empty()) og_url = content;
-                    if ((prop == "og:site_name" || name == "application-name") && og_site_name.empty()) {
-                        og_site_name = content;
-                    }
                 }
             }
 
-            if (tag == "head") {
-                in_head = !is_closing;
-                continue;
-            }
-            if (tag == "body") {
-                in_head = false;
-                continue;
-            }
-            if (tag == "title") {
-                in_title = !is_closing;
-                continue;
-            }
+            if (tag == "head") { in_head = !is_closing; continue; }
+            if (tag == "body") { in_head = false; continue; }
+            if (tag == "title") { in_title = !is_closing; continue; }
 
-            // Внутри <script> и <style> теги не парсятся — ищем напрямую </script> / </style>
             if (!is_closing && !is_self_closing && (tag == "script" || tag == "style")) {
                 i = skip_rawtext_tag_body(html, i, tag);
                 continue;
@@ -354,10 +282,7 @@ inline ParsedHtml parse_impl(const std::string& html,
 
             if (skip_depth > 0 || noise_depth > 0 || in_head) continue;
 
-            if (tag == "h1") {
-                if (!is_closing) in_h1 = true;
-                else in_h1 = false;
-            }
+            if (tag == "h1") in_h1 = !is_closing;
 
             if (!is_closing) {
                 std::string low_attrs = text_utils::ascii_lower(attrs);
@@ -379,9 +304,7 @@ inline ParsedHtml parse_impl(const std::string& html,
             } else {
                 if (tag == "td" || tag == "th") {
                     std::string trimmed_cur = text_utils::trim(cur_buf);
-                    if (!trimmed_cur.empty() && trimmed_cur.back() != '|') {
-                        cur_buf += " | ";
-                    }
+                    if (!trimmed_cur.empty() && trimmed_cur.back() != '|') cur_buf += " | ";
                 } else if (tag == "tr" || tag == "table") {
                     flush_line(in_tr);
                     in_tr = false;
@@ -420,22 +343,17 @@ inline ParsedHtml parse_impl(const std::string& html,
     if (!saved_url.empty()) result.meta.source_url = saved_url;
     else if (!canonical_url.empty()) result.meta.source_url = canonical_url;
     else if (!og_url.empty()) result.meta.source_url = og_url;
-    else result.meta.source_url = filename_for_source;
-
-    std::string host = host_from_url(result.meta.source_url);
-    result.meta.company = company_from_host_or_meta(host, og_site_name, result.meta.title, filename_stem);
+    else result.meta.source_url = fallback_source;
 
     return result;
 }
 
 } // namespace detail
 
-inline ParsedHtml parse_html_document(const std::string& html,
-                                      const std::string& filename_for_source,
-                                      const std::string& filename_stem) {
-    ParsedHtml parsed = detail::parse_impl(html, filename_for_source, filename_stem, true);
+inline ParsedHtml parse_html_document(const std::string& html, const std::string& fallback_source) {
+    ParsedHtml parsed = detail::parse_impl(html, fallback_source, true);
     if (parsed.lines.empty()) {
-        parsed = detail::parse_impl(html, filename_for_source, filename_stem, false);
+        parsed = detail::parse_impl(html, fallback_source, false);
     }
     return parsed;
 }
