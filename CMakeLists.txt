@@ -7,6 +7,13 @@ find_package(SQLite3 3.24 REQUIRED)
 add_library(price-db STATIC
     src/core/db/database.cpp
     src/core/db/sql_query.cpp
+    src/core/db/tables/dataset_snapshots/dataset_snapshots.cpp
+    src/core/db/tables/group_stats/group_stats.cpp
+    src/core/db/tables/offers/offers.cpp
+    src/core/db/tables/page_errors/page_errors.cpp
+    src/core/db/tables/page_snapshots/page_snapshots.cpp
+    src/core/db/tables/raw_offers/raw_offers.cpp
+    src/core/db/tables/state/state.cpp
 )
 target_compile_features(price-db PUBLIC cxx_std_23)
 target_include_directories(price-db PUBLIC src ${SQLite3_INCLUDE_DIRS})
