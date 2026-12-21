@@ -30,13 +30,25 @@ prices::FetchResult prices::Downloader::Fetch(const Source& source) {
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteHtml);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &result.html);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "price-analyzer/1.0");
     CURLcode code = curl_easy_perform(curl);
+    long http_status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_status);
     curl_easy_cleanup(curl);
+    if (http_status != 0) {
+        result.http_status = static_cast<int>(http_status);
+    }
     if (code != CURLE_OK) {
         result.html.clear();
         result.error = curl_easy_strerror(code);
+        return result;
+    }
+    if (http_status < 200 || http_status >= 300) {
+        result.html.clear();
+        result.error = "HTTP status " + std::to_string(http_status);
         return result;
     }
     result.status = FetchStatus::kFetched;
