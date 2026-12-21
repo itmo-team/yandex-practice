@@ -2,10 +2,18 @@ cmake_minimum_required(VERSION 3.20)
 
 project(price-analyzer LANGUAGES CXX)
 
+find_package(SQLite3 3.24 REQUIRED)
+
+add_library(price-db STATIC
+    src/core/db/database.cpp
+)
+target_compile_features(price-db PUBLIC cxx_std_23)
+target_include_directories(price-db PUBLIC src ${SQLite3_INCLUDE_DIRS})
+target_link_libraries(price-db PUBLIC ${SQLite3_LIBRARIES})
+
 add_executable(price-analyzer
     src/main.cpp
     src/core/config/config.cpp
-    src/core/db/database.cpp
     src/core/logger/logger.cpp
     src/core/orchestrator/orchestrator.cpp
     src/core/storage/storage.cpp
@@ -15,6 +23,8 @@ add_executable(price-analyzer
     src/modules/parser/parser.cpp
     src/modules/comparison/comparison.cpp
 )
+
+target_link_libraries(price-analyzer PRIVATE price-db)
 
 set_target_properties(price-analyzer PROPERTIES
     OUTPUT_NAME price-analyzer
