@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 project(price-analyzer LANGUAGES CXX)
 
@@ -18,7 +18,7 @@ add_executable(price-analyzer
 
 set_target_properties(price-analyzer PROPERTIES
     OUTPUT_NAME price-analyzer
-    CXX_STANDARD 17
+    CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
 )
