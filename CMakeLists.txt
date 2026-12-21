@@ -6,6 +6,7 @@ find_package(SQLite3 3.24 REQUIRED)
 
 add_library(price-db STATIC
     src/core/db/database.cpp
+    src/core/db/sql_query.cpp
 )
 target_compile_features(price-db PUBLIC cxx_std_23)
 target_include_directories(price-db PUBLIC src ${SQLite3_INCLUDE_DIRS})
