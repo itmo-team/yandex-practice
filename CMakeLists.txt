@@ -23,3 +23,6 @@ set_target_properties(price-analyzer PROPERTIES
     CXX_EXTENSIONS OFF
 )
 target_include_directories(price-analyzer PRIVATE src)
+
+find_package(ZLIB REQUIRED)
+target_link_libraries(price-analyzer PRIVATE ZLIB::ZLIB)
