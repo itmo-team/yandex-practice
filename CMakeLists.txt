@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.16)
 
 project(price-analyzer LANGUAGES CXX)
 
+find_package(CURL REQUIRED)
+
 add_executable(price-analyzer
     src/main.cpp
     src/core/config/config.cpp
@@ -23,3 +25,4 @@ set_target_properties(price-analyzer PROPERTIES
     CXX_EXTENSIONS OFF
 )
 target_include_directories(price-analyzer PRIVATE src)
+target_link_libraries(price-analyzer PRIVATE CURL::libcurl)
