@@ -1,8 +1,11 @@
 #include "core/storage/storage.h"
+
 #include <zlib.h>
+
 #include <stdexcept>
 
-Storage::Storage(std::filesystem::path root_dir) : root_dir_(root_dir) {}
+Storage::Storage(std::filesystem::path root_dir)
+    : root_dir_(root_dir) {}
 
 
 
