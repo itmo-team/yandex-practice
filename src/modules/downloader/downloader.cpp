@@ -1,7 +1,10 @@
 #include "modules/downloader/downloader.h"
 #include <curl/curl.h>
+#include <chrono>
 #include <cstddef>
+#include <ctime>
 #include <string>
+#include <thread>
 
 static std::size_t WriteHtml(
     char* data,
@@ -21,6 +24,17 @@ static std::size_t WriteHtml(
 prices::FetchResult prices::Downloader::Fetch(const Source& source) {
     FetchResult result;
     result.source = source;
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    std::time_t now = std::time(nullptr);
+    std::tm utc{};
+#ifdef _WIN32
+    gmtime_s(&utc, &now);
+#else
+    gmtime_r(&now, &utc);
+#endif
+    char timestamp[21]{};
+    std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    result.attempted_at_utc = timestamp;
     CURL* curl = curl_easy_init();
     if (curl == nullptr) {
         result.error = "Failed to initialize libcurl";
