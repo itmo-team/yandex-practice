@@ -34,3 +34,10 @@ std::optional<std::uint64_t> prices::Benchmarks::PeakMemoryBytes() {
 #endif
 #endif
 }
+
+prices::BenchmarkResult prices::Benchmarks::GetResult() const {
+    BenchmarkResult result;
+    result.elapsed_seconds = ElapsedSeconds();
+    result.peak_memory_bytes = PeakMemoryBytes();
+    return result;
+}
