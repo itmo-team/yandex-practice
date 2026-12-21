@@ -16,16 +16,18 @@ namespace prices {
     };
 
     struct OfferKey {
-        SourceId source_id;
-        std::string local_key;
+        public:
+            SourceId source_id;
+            std::string local_key;
     };
 
     struct GroupKey {
-        std::string city;
-        std::string operation;
-        std::string unit{"unknown"};
-        PriceType price_type{PriceType::kMissing};
-        std::string composition{"unknown"};
+        public:
+            std::string city;
+            std::string operation;
+            std::string unit{"unknown"};
+            PriceType price_type{PriceType::kMissing};
+            std::string composition{"unknown"};
     };
 
 }  // namespace prices

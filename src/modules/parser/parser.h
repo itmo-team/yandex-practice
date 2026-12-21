@@ -12,10 +12,10 @@ namespace prices {
 
     class Parser {
         public:
-        std::optional<std::vector<RawOffer>> Parse(
-            std::string_view html,
-            const Source& source,
-            PageSnapshotId page_snapshot_id) const;
+            std::optional<std::vector<RawOffer>> Parse(
+                std::string_view html,
+                const Source& source,
+                PageSnapshotId page_snapshot_id) const;
     };
 
 }  // namespace prices
