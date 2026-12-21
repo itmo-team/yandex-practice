@@ -19,6 +19,13 @@ target_compile_features(price-db PUBLIC cxx_std_23)
 target_include_directories(price-db PUBLIC src ${SQLite3_INCLUDE_DIRS})
 target_link_libraries(price-db PUBLIC ${SQLite3_LIBRARIES})
 
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(database-tests tests/database.cpp)
+    target_link_libraries(database-tests PRIVATE price-db)
+    add_test(NAME database COMMAND database-tests)
+endif()
+
 add_executable(price-analyzer
     src/main.cpp
     src/core/config/config.cpp
