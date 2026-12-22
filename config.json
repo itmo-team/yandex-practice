@@ -1,0 +1,8 @@
+{
+    "sources_path": "data/sources.csv",
+    "database_path": "var/prices.db",
+    "storage_path": "var/pages",
+    "log_path": "logs/app.log",
+    "batch_size": 100,
+    "rules_version": "1.0"
+}
