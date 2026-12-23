@@ -7,7 +7,7 @@ namespace prices {
 
     class Downloader {
         public:
-        FetchResult Fetch(const Source& source);
+            FetchResult Fetch(const Source& source);
     };
 
 }  // namespace prices
