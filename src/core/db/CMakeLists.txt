@@ -14,9 +14,6 @@ add_library(price-db STATIC
 target_link_libraries(price-db PUBLIC price-contracts ${SQLite3_LIBRARIES})
 target_include_directories(price-db PUBLIC ${SQLite3_INCLUDE_DIRS})
 
-include(CTest)
-if(BUILD_TESTING)
-    add_executable(database-tests "${PROJECT_SOURCE_DIR}/tests/database.cpp")
-    target_link_libraries(database-tests PRIVATE price-db)
-    add_test(NAME database COMMAND database-tests)
-endif()
+add_executable(database-tests "${PROJECT_SOURCE_DIR}/tests/database.cpp")
+target_link_libraries(database-tests PRIVATE price-db)
+add_test(NAME database COMMAND database-tests)

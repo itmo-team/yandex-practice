@@ -30,8 +30,7 @@ namespace {
         assert(saved.html_path == page.html_path && saved.url == page.url);
         assert(saved.downloaded_at == page.downloaded_at);
 
-        prices::RawOffer raw{page_id,  "repair", "Ремонт",
-                             "от 0 ₽", "шт",     "O'Brien"};
+        prices::RawOffer raw{page_id, "repair", "Ремонт", "от 0 ₽", "шт", "O'Brien"};
         auto raw_id = db.row_offers.Insert(11, raw);
         auto rows = db.row_offers.GetByPage(page_id);
         assert(rows.size() == 1 && rows[0].id == raw_id);
