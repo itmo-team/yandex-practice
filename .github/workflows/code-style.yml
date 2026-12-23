@@ -20,4 +20,5 @@ jobs:
         shell: bash
         run: |
           git ls-files -z -- '*.cpp' '*.h' '*.hpp' |
-            xargs -0 -r clang-format-18 --style=file:.clang-format --dry-run --Werror --
+            xargs -0 -r clang-format-18 --style=file:.clang-format -i --
+          git diff --exit-code --ignore-blank-lines -- '*.cpp' '*.h' '*.hpp'

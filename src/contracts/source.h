@@ -7,11 +7,12 @@
 namespace prices {
 
     struct Source {
-        SourceId id;
-        std::string url;
-        std::string city;
-        std::string company_group;
-        std::string discovery_method;
+        public:
+            SourceId id;
+            std::string url;
+            std::string city;
+            std::string company_group;
+            std::string discovery_method;
     };
 
 }  // namespace prices

@@ -9,10 +9,10 @@ namespace prices {
 
     class Normalizer {
         public:
-        Offer Normalize(
-            const RawOffer& raw_offer,
-            RawOfferId raw_offer_id,
-            const Source& source) const;
+            Offer Normalize(
+                const RawOffer& raw_offer,
+                RawOfferId raw_offer_id,
+                const Source& source) const;
     };
 
 }  // namespace prices
