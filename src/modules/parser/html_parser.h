@@ -55,47 +55,52 @@ inline bool is_void_tag(const std::string& tag) {
            tag == "link" || tag == "input" || tag == "source" || tag == "wbr";
 }
 
-inline bool is_noise_class_container(const std::string& tag, const std::string& low_attrs) {
-    if (!(tag == "div" || tag == "section" || tag == "ul" || tag == "li" ||
-          tag == "span" || tag == "aside")) {
-        return false;
-    }
-    return low_attrs.find("old-price") != std::string::npos ||
-           low_attrs.find("old_price") != std::string::npos ||
-           low_attrs.find("price-old") != std::string::npos ||
-           low_attrs.find("review-card") != std::string::npos ||
-           low_attrs.find("reviews-list") != std::string::npos ||
-           low_attrs.find("breadcrumbs") != std::string::npos;
-}
-
 inline std::string get_attr(const std::string& tag_body, const std::string& attr_name) {
     std::string low_attr = ascii_lower(attr_name);
     size_t i = 0;
     while (i < tag_body.size()) {
-        while (i < tag_body.size() && is_ascii_space(tag_body[i])) ++i;
-        if (i >= tag_body.size()) break;
-        if (tag_body[i] == '/' || tag_body[i] == '>') { ++i; continue; }
+        while (i < tag_body.size() && is_ascii_space(tag_body[i])) {
+            ++i;
+        }
+        if (i >= tag_body.size()) {
+            break;
+        }
+        if (tag_body[i] == '/' || tag_body[i] == '>') {
+            ++i;
+            continue;
+        }
 
         size_t name_start = i;
         while (i < tag_body.size() && !is_ascii_space(tag_body[i]) &&
                tag_body[i] != '=' && tag_body[i] != '/' && tag_body[i] != '>') {
             ++i;
         }
-        if (i == name_start) { ++i; continue; }
+        if (i == name_start) {
+            ++i;
+            continue;
+        }
 
         std::string cur_name = ascii_lower(tag_body.substr(name_start, i - name_start));
 
-        while (i < tag_body.size() && is_ascii_space(tag_body[i])) ++i;
+        while (i < tag_body.size() && is_ascii_space(tag_body[i])) {
+            ++i;
+        }
         std::string cur_val;
         if (i < tag_body.size() && tag_body[i] == '=') {
             ++i;
-            while (i < tag_body.size() && is_ascii_space(tag_body[i])) ++i;
+            while (i < tag_body.size() && is_ascii_space(tag_body[i])) {
+                ++i;
+            }
             if (i < tag_body.size() && (tag_body[i] == '"' || tag_body[i] == '\'')) {
                 char q = tag_body[i++];
                 size_t val_start = i;
-                while (i < tag_body.size() && tag_body[i] != q) ++i;
+                while (i < tag_body.size() && tag_body[i] != q) {
+                    ++i;
+                }
                 cur_val = tag_body.substr(val_start, i - val_start);
-                if (i < tag_body.size() && tag_body[i] == q) ++i;
+                if (i < tag_body.size() && tag_body[i] == q) {
+                    ++i;
+                }
             } else {
                 size_t val_start = i;
                 while (i < tag_body.size() && !is_ascii_space(tag_body[i]) && tag_body[i] != '>') {
@@ -105,9 +110,52 @@ inline std::string get_attr(const std::string& tag_body, const std::string& attr
             }
         }
 
-        if (cur_name == low_attr) return cur_val;
+        if (cur_name == low_attr) {
+            return cur_val;
+        }
     }
     return "";
+}
+
+inline bool has_exact_class_token(const std::string& class_attr, const std::string& token) {
+    size_t i = 0;
+    while (i < class_attr.size()) {
+        while (i < class_attr.size() && is_ascii_space(class_attr[i])) {
+            ++i;
+        }
+        if (i >= class_attr.size()) {
+            break;
+        }
+        size_t start = i;
+        while (i < class_attr.size() && !is_ascii_space(class_attr[i])) {
+            ++i;
+        }
+        if (ascii_lower(class_attr.substr(start, i - start)) == token) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool is_noise_class_container(const std::string& tag, const std::string& attrs) {
+    if (!(tag == "div" || tag == "section" || tag == "ul" || tag == "li" ||
+          tag == "span" || tag == "aside")) {
+        return false;
+    }
+    std::string cls = get_attr(attrs, "class");
+    if (cls.empty()) {
+        return false;
+    }
+    static const char* kNoiseClasses[] = {
+        "old-price", "old_price", "price-old", "review-card",
+        "reviews-list", "breadcrumbs", "breadcrumb"
+    };
+    for (const char* token : kNoiseClasses) {
+        if (has_exact_class_token(cls, token)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 inline size_t skip_rawtext_tag_body(const std::string& html, size_t start_pos, const std::string& tag) {
@@ -115,7 +163,9 @@ inline size_t skip_rawtext_tag_body(const std::string& html, size_t start_pos, c
     size_t search_pos = start_pos;
     while (search_pos < html.size()) {
         size_t cand = html.find('<', search_pos);
-        if (cand == std::string::npos) return html.size();
+        if (cand == std::string::npos) {
+            return html.size();
+        }
         if (cand + close_pat.size() < html.size() &&
             ascii_lower(html.substr(cand, close_pat.size())) == close_pat) {
             char next_ch = html[cand + close_pat.size()];
@@ -157,8 +207,12 @@ inline ParsedHtml parse_impl(const std::string& html,
         std::string decoded = decode_html_entities(cur_buf);
         std::string clean = collapse_spaces(decoded);
         while (!clean.empty() && (clean.front() == '|' || clean.back() == '|')) {
-            if (!clean.empty() && clean.front() == '|') clean.erase(clean.begin());
-            if (!clean.empty() && clean.back() == '|') clean.pop_back();
+            if (!clean.empty() && clean.front() == '|') {
+                clean.erase(clean.begin());
+            }
+            if (!clean.empty() && clean.back() == '|') {
+                clean.pop_back();
+            }
             clean = trim(clean);
         }
         if (!clean.empty()) {
@@ -188,33 +242,49 @@ inline ParsedHtml parse_impl(const std::string& html,
             while (j < html.size()) {
                 char c = html[j];
                 if (quote != 0) {
-                    if (c == quote) quote = 0;
+                    if (c == quote) {
+                        quote = 0;
+                    }
                 } else {
-                    if ((c == '"' || c == '\'') && last_non_space == '=') quote = c;
-                    else if (c == '>') break;
+                    if ((c == '"' || c == '\'') && last_non_space == '=') {
+                        quote = c;
+                    } else if (c == '>') {
+                        break;
+                    }
                 }
-                if (!is_ascii_space(c)) last_non_space = c;
+                if (!is_ascii_space(c)) {
+                    last_non_space = c;
+                }
                 ++j;
             }
-            if (j >= html.size()) break;
+            if (j >= html.size()) {
+                break;
+            }
 
             std::string raw_tag = html.substr(i + 1, j - i - 1);
             i = j + 1;
 
             std::string t_trim = trim(raw_tag);
-            if (t_trim.empty() || t_trim[0] == '!') continue;
+            if (t_trim.empty() || t_trim[0] == '!') {
+                continue;
+            }
 
             bool is_closing = (t_trim[0] == '/');
             bool is_self_closing = (!t_trim.empty() && t_trim.back() == '/');
             size_t name_start = is_closing ? 1 : 0;
-            while (name_start < t_trim.size() && is_ascii_space(t_trim[name_start])) ++name_start;
+            while (name_start < t_trim.size() && is_ascii_space(t_trim[name_start])) {
+                ++name_start;
+            }
             size_t name_end = name_start;
-            while (name_end < t_trim.size() && !is_ascii_space(t_trim[name_end]) && t_trim[name_end] != '/') {
+            while (name_end < t_trim.size() && !is_ascii_space(t_trim[name_end]) &&
+                   t_trim[name_end] != '/') {
                 ++name_end;
             }
             std::string tag = ascii_lower(t_trim.substr(name_start, name_end - name_start));
             std::string attrs = (name_end < t_trim.size()) ? t_trim.substr(name_end) : "";
-            if (is_void_tag(tag)) is_self_closing = true;
+            if (is_void_tag(tag)) {
+                is_self_closing = true;
+            }
 
             if (!is_closing) {
                 if (tag == "link") {
@@ -225,13 +295,24 @@ inline ParsedHtml parse_impl(const std::string& html,
                 } else if (tag == "meta") {
                     std::string prop = ascii_lower(get_attr(attrs, "property"));
                     std::string content = trim(get_attr(attrs, "content"));
-                    if (prop == "og:url" && og_url.empty()) og_url = content;
+                    if (prop == "og:url" && og_url.empty()) {
+                        og_url = content;
+                    }
                 }
             }
 
-            if (tag == "head") { in_head = !is_closing; continue; }
-            if (tag == "body") { in_head = false; continue; }
-            if (tag == "title") { in_title = !is_closing; continue; }
+            if (tag == "head") {
+                in_head = !is_closing;
+                continue;
+            }
+            if (tag == "body") {
+                in_head = false;
+                continue;
+            }
+            if (tag == "title") {
+                in_title = !is_closing;
+                continue;
+            }
 
             if (!is_closing && !is_self_closing && (tag == "script" || tag == "style")) {
                 i = skip_rawtext_tag_body(html, i, tag);
@@ -240,15 +321,21 @@ inline ParsedHtml parse_impl(const std::string& html,
 
             if (class_skip_depth > 0) {
                 if (tag == class_skip_tag) {
-                    if (!is_closing && !is_self_closing) ++class_skip_depth;
-                    else if (is_closing) --class_skip_depth;
+                    if (!is_closing && !is_self_closing) {
+                        ++class_skip_depth;
+                    } else if (is_closing) {
+                        --class_skip_depth;
+                    }
                 }
                 continue;
             }
 
             if (is_skip_tag(tag)) {
-                if (!is_closing && !is_self_closing) ++skip_depth;
-                else if (is_closing && skip_depth > 0) --skip_depth;
+                if (!is_closing && !is_self_closing) {
+                    ++skip_depth;
+                } else if (is_closing && skip_depth > 0) {
+                    --skip_depth;
+                }
                 continue;
             }
 
@@ -262,19 +349,23 @@ inline ParsedHtml parse_impl(const std::string& html,
                 continue;
             }
 
-            if (skip_depth > 0 || noise_depth > 0 || in_head) continue;
+            if (skip_depth > 0 || noise_depth > 0 || in_head) {
+                continue;
+            }
 
-            std::string low_attrs = ascii_lower(attrs);
-            if (!is_closing && !is_self_closing && is_noise_class_container(tag, low_attrs)) {
+            if (!is_closing && !is_self_closing && is_noise_class_container(tag, attrs)) {
                 flush_line(in_tr);
                 class_skip_tag = tag;
                 class_skip_depth = 1;
                 continue;
             }
 
-            if (tag == "h1") in_h1 = !is_closing;
+            if (tag == "h1") {
+                in_h1 = !is_closing;
+            }
 
             if (!is_closing) {
+                std::string low_attrs = ascii_lower(attrs);
                 if (low_attrs.find("price") != std::string::npos ||
                     low_attrs.find("cost") != std::string::npos ||
                     low_attrs.find("tarif") != std::string::npos ||
@@ -293,7 +384,9 @@ inline ParsedHtml parse_impl(const std::string& html,
             } else {
                 if (tag == "td" || tag == "th") {
                     std::string trimmed_cur = trim(cur_buf);
-                    if (!trimmed_cur.empty() && trimmed_cur.back() != '|') cur_buf += " | ";
+                    if (!trimmed_cur.empty() && trimmed_cur.back() != '|') {
+                        cur_buf += " | ";
+                    }
                 } else if (tag == "tr" || tag == "table") {
                     flush_line(in_tr);
                     in_tr = false;
@@ -317,10 +410,14 @@ inline ParsedHtml parse_impl(const std::string& html,
             : html.substr(i, next_tag - i);
         i = (next_tag == std::string::npos) ? html.size() : next_tag;
 
-        if (in_title) title_buf += chunk;
+        if (in_title) {
+            title_buf += chunk;
+        }
         if (skip_depth == 0 && noise_depth == 0 && class_skip_depth == 0 && !in_head) {
             cur_buf += chunk;
-            if (in_h1) h1_buf += chunk;
+            if (in_h1) {
+                h1_buf += chunk;
+            }
         }
     }
 

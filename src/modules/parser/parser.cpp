@@ -49,9 +49,59 @@ void merge_split_prefix_lines(std::vector<HtmlLine>& lines) {
     }
 }
 
-bool is_skip_title_candidate(const std::string& line_text) {
+bool is_duration_only_line(const std::string& norm) {
+    size_t len = parser_detail::utf8_char_count(norm);
+    if (len > 45) {
+        return false;
+    }
+    if (norm.rfind("длительность", 0) == 0 || norm.rfind("время ", 0) == 0) {
+        return true;
+    }
+    // Строки длительности начинаются с цифры, "от" или "до" (не отсекаем "Первичный прием" и "Ремонт часов")
+    bool starts_quant = parser_detail::is_ascii_digit(norm[0]) ||
+                        norm.rfind("от ", 0) == 0 ||
+                        norm.rfind("до ", 0) == 0 ||
+                        norm.rfind("около ", 0) == 0;
+    if (!starts_quant) {
+        return false;
+    }
+    return parser_detail::contains_word(norm, "мин") ||
+           norm.find("минут") != std::string::npos ||
+           norm.find("час") != std::string::npos ||
+           norm.find("прием") != std::string::npos;
+}
+
+bool is_tech_image_id(const std::string& s) {
+    if (s.find('_') != std::string::npos || s.find('@') != std::string::npos) {
+        return true;
+    }
+    if (parser_detail::has_cyrillic(s) || s.find(' ') != std::string::npos) {
+        return false;
+    }
+    // Сплошной латинско-цифровой код без пробелов и дефисов длиной >= 6 (напр. HE5A7995, 64c8e677)
+    if (s.find('-') == std::string::npos && s.size() >= 6) {
+        bool has_alpha = false;
+        int digits = 0;
+        for (char c : s) {
+            if (parser_detail::is_ascii_alpha(c)) {
+                has_alpha = true;
+            } else if (parser_detail::is_ascii_digit(c)) {
+                ++digits;
+            }
+        }
+        if (has_alpha && digits >= 3) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_skip_title_candidate(const HtmlLine& line) {
+    const std::string& line_text = line.text;
     std::string norm = parser_detail::normalize_for_match(line_text);
-    if (norm.empty()) return true;
+    if (norm.empty()) {
+        return true;
+    }
 
     static const char* kExactNoise[] = {
         "-", "—", "подробнее", "записаться", "запись на прием", "подробнее записаться",
@@ -59,28 +109,34 @@ bool is_skip_title_candidate(const std::string& line_text) {
         "прайс-лист", "услуги", "наши цены", "другие услуги", "назад", "на главную"
     };
     for (const char* w : kExactNoise) {
-        if (norm == w) return true;
-    }
-
-    if (norm.rfind("обновлено:", 0) == 0) return true;
-    if (parser_detail::utf8_char_count(norm) <= 35 &&
-        (norm.find(" мин") != std::string::npos || norm.find(" час") != std::string::npos ||
-         norm.find(" прием") != std::string::npos)) {
-        return true;
-    }
-
-    if (line_text.find('_') != std::string::npos || line_text.find('@') != std::string::npos) return true;
-    if (!parser_detail::has_letters(line_text)) return true;
-
-    if (!parser_detail::has_cyrillic(line_text) && parser_detail::utf8_char_count(line_text) <= 20) {
-        for (char c : line_text) {
-            if (parser_detail::is_ascii_digit(c)) return true;
+        if (norm == w) {
+            return true;
         }
     }
 
+    if (norm.rfind("обновлено:", 0) == 0) {
+        return true;
+    }
+    if (is_duration_only_line(norm)) {
+        return true;
+    }
+    if (is_tech_image_id(line_text)) {
+        return true;
+    }
+    if (!parser_detail::has_letters(line_text)) {
+        return true;
+    }
+
+    // Явные заголовки h1..h6 не отбрасываем по длине и точке в конце
+    if (line.is_heading) {
+        return false;
+    }
+
     size_t len = parser_detail::utf8_char_count(line_text);
-    if (len > 110) return true;
-    if (len > 35 && (line_text.back() == '.' || line_text.back() == '!' || line_text.back() == '?')) {
+    if (len > 140) {
+        return true;
+    }
+    if (len > 60 && (line_text.back() == '.' || line_text.back() == '!' || line_text.back() == '?')) {
         return true;
     }
 
@@ -88,17 +144,39 @@ bool is_skip_title_candidate(const std::string& line_text) {
 }
 
 std::string find_service_title_backward(const std::vector<HtmlLine>& lines,
-                                        const std::vector<RawPriceMatch>& matches,
+                                        const std::vector<std::vector<RawPriceMatch>>& line_matches,
                                         size_t cur_idx,
                                         const std::string& fallback_h1) {
-    size_t min_idx = (cur_idx > 12) ? cur_idx - 12 : 0;
+    size_t min_idx = (cur_idx > 18) ? cur_idx - 18 : 0;
     for (size_t k = cur_idx; k > min_idx;) {
         --k;
-        if (matches[k].found) break;
-        if (is_skip_title_candidate(lines[k].text)) continue;
+        if (!line_matches[k].empty()) {
+            break;
+        }
+        if (is_skip_title_candidate(lines[k])) {
+            continue;
+        }
         return lines[k].text;
     }
     return fallback_h1;
+}
+
+std::string try_service_from_trailing(const std::string& trailing) {
+    std::string cleaned = parser_detail::detail::clean_service_fragment(trailing);
+    if (cleaned.empty() || !parser_detail::has_letters(cleaned)) {
+        return "";
+    }
+    // Если хвост — это только единица измерения (напр. "/ зуб"), не считаем его названием услуги
+    std::string unit = parser_detail::extract_explicit_raw_unit(cleaned);
+    if (!unit.empty() && parser_detail::utf8_char_count(cleaned) <= 18) {
+        return "";
+    }
+    HtmlLine tmp;
+    tmp.text = cleaned;
+    if (is_skip_title_candidate(tmp)) {
+        return "";
+    }
+    return cleaned;
 }
 
 }  // namespace
@@ -120,9 +198,9 @@ std::optional<std::vector<RawOffer>> Parser::Parse(
 
     merge_split_prefix_lines(parsed.lines);
 
-    std::vector<RawPriceMatch> matches(parsed.lines.size());
+    std::vector<std::vector<RawPriceMatch>> line_matches(parsed.lines.size());
     for (size_t i = 0; i < parsed.lines.size(); ++i) {
-        matches[i] = parser_detail::extract_raw_price_from_line(parsed.lines[i]);
+        line_matches[i] = parser_detail::extract_raw_prices_from_line(parsed.lines[i]);
     }
 
     std::vector<RawOffer> offers;
@@ -130,43 +208,64 @@ std::optional<std::vector<RawOffer>> Parser::Parse(
     std::unordered_map<std::string, int> local_key_counts;
 
     for (size_t i = 0; i < parsed.lines.size(); ++i) {
-        const auto& pm = matches[i];
-        if (!pm.found) continue;
-
-        std::string raw_op = pm.inline_service;
-        if (raw_op.empty()) {
-            raw_op = find_service_title_backward(parsed.lines, matches, i, parsed.meta.h1);
+        const auto& matches = line_matches[i];
+        if (matches.empty()) {
+            continue;
         }
-        if (raw_op.empty()) raw_op = parsed.meta.title;
-        if (raw_op.empty()) continue;
 
-        std::string norm_op = parser_detail::normalize_for_match(raw_op);
-        std::string dedup_key = norm_op + "|" + pm.raw_price;
-        if (!dedup_page_offers.insert(dedup_key).second) continue;
+        for (const auto& pm : matches) {
+            if (!pm.found) {
+                continue;
+            }
 
-        std::string raw_unit = pm.raw_unit.empty()
-            ? parser_detail::extract_explicit_raw_unit(raw_op)
-            : pm.raw_unit;
-        std::string raw_cond = pm.raw_conditions.empty()
-            ? parser_detail::extract_explicit_raw_conditions(raw_op)
-            : pm.raw_conditions;
+            std::string raw_op = pm.inline_service;
+            if (raw_op.empty()) {
+                raw_op = find_service_title_backward(parsed.lines, line_matches, i, "");
+            }
+            if (raw_op.empty()) {
+                raw_op = try_service_from_trailing(pm.trailing_context);
+            }
+            if (raw_op.empty()) {
+                raw_op = parsed.meta.h1;
+            }
+            if (raw_op.empty()) {
+                raw_op = parsed.meta.title;
+            }
+            if (raw_op.empty()) {
+                continue;
+            }
 
-        // Стабильный local_key без цены, чтобы Comparison видел изменение цены между снимками
-        std::string base_key = raw_unit.empty()
-            ? norm_op
-            : (norm_op + "|" + parser_detail::normalize_for_match(raw_unit));
-        int& cnt = local_key_counts[base_key];
-        ++cnt;
-        std::string local_key = (cnt == 1) ? base_key : (base_key + "#" + std::to_string(cnt));
+            std::string raw_unit = pm.raw_unit.empty()
+                ? parser_detail::extract_explicit_raw_unit(raw_op)
+                : pm.raw_unit;
+            std::string raw_cond = pm.raw_conditions.empty()
+                ? parser_detail::extract_explicit_raw_conditions(raw_op)
+                : pm.raw_conditions;
 
-        RawOffer offer;
-        offer.page_snapshot_id = page_snapshot_id;
-        offer.local_key = std::move(local_key);
-        offer.operation = std::move(raw_op);
-        offer.price = pm.raw_price;
-        offer.unit = std::move(raw_unit);
-        offer.conditions = std::move(raw_cond);
-        offers.push_back(std::move(offer));
+            std::string norm_op = parser_detail::normalize_for_match(raw_op);
+            std::string norm_unit = parser_detail::normalize_for_match(raw_unit);
+            std::string norm_cond = parser_detail::normalize_for_match(raw_cond);
+
+            // Учитываем unit и conditions в ключе дедупликации, чтобы одинаковые цены для разных единиц не терялись
+            std::string dedup_key = norm_op + "|" + pm.raw_price + "|" + norm_unit + "|" + norm_cond;
+            if (!dedup_page_offers.insert(dedup_key).second) {
+                continue;
+            }
+
+            std::string base_key = norm_unit.empty() ? norm_op : (norm_op + "|" + norm_unit);
+            int& cnt = local_key_counts[base_key];
+            ++cnt;
+            std::string local_key = (cnt == 1) ? base_key : (base_key + "#" + std::to_string(cnt));
+
+            RawOffer offer;
+            offer.page_snapshot_id = page_snapshot_id;
+            offer.local_key = std::move(local_key);
+            offer.operation = std::move(raw_op);
+            offer.price = pm.raw_price;
+            offer.unit = std::move(raw_unit);
+            offer.conditions = std::move(raw_cond);
+            offers.push_back(std::move(offer));
+        }
     }
 
     if (offers.empty()) {

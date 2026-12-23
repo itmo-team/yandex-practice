@@ -25,9 +25,13 @@ inline bool is_ascii_alnum(char c) {
 
 inline std::string trim(const std::string& s) {
     size_t l = 0;
-    while (l < s.size() && is_ascii_space(s[l])) ++l;
+    while (l < s.size() && is_ascii_space(s[l])) {
+        ++l;
+    }
     size_t r = s.size();
-    while (r > l && is_ascii_space(s[r - 1])) --r;
+    while (r > l && is_ascii_space(s[r - 1])) {
+        --r;
+    }
     return s.substr(l, r - l);
 }
 
@@ -46,14 +50,18 @@ inline std::string collapse_spaces(const std::string& s) {
             prev_space = false;
         }
     }
-    if (!out.empty() && out.back() == ' ') out.pop_back();
+    if (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
     return out;
 }
 
 inline std::string ascii_lower(std::string_view s) {
     std::string out(s);
     for (char& c : out) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
     }
     return out;
 }
@@ -89,29 +97,29 @@ inline std::string win1251_to_utf8(std::string_view s) {
         if (b < 0x80) {
             out.push_back(static_cast<char>(b));
         } else if (b >= 0xC0 && b <= 0xDF) {
-            append_utf8(out, 0x0410u + (b - 0xC0u)); // А-Я
+            append_utf8(out, 0x0410u + (b - 0xC0u));
         } else if (b >= 0xE0) {
-            append_utf8(out, 0x0430u + (b - 0xE0u)); // а-я
+            append_utf8(out, 0x0430u + (b - 0xE0u));
         } else {
             switch (b) {
-                case 0xA8: append_utf8(out, 0x0401); break; // Ё
-                case 0xB8: append_utf8(out, 0x0451); break; // ё
-                case 0xB9: append_utf8(out, 0x2116); break; // №
-                case 0x96: append_utf8(out, 0x2013); break; // –
-                case 0x97: append_utf8(out, 0x2014); break; // —
-                case 0xAB: append_utf8(out, 0x00AB); break; // «
-                case 0xBB: append_utf8(out, 0x00BB); break; // »
-                case 0xA0: out.push_back(' '); break;       // NBSP
-                case 0x85: append_utf8(out, 0x2026); break; // …
+                case 0xA8: append_utf8(out, 0x0401); break;
+                case 0xB8: append_utf8(out, 0x0451); break;
+                case 0xB9: append_utf8(out, 0x2116); break;
+                case 0x96: append_utf8(out, 0x2013); break;
+                case 0x97: append_utf8(out, 0x2014); break;
+                case 0xAB: append_utf8(out, 0x00AB); break;
+                case 0xBB: append_utf8(out, 0x00BB); break;
+                case 0xA0: out.push_back(' '); break;
+                case 0x85: append_utf8(out, 0x2026); break;
                 case 0x93:
                 case 0x94:
                 case 0x84: out.push_back('"'); break;
                 case 0x91:
                 case 0x92: out.push_back('\''); break;
-                case 0x95: append_utf8(out, 0x2022); break; // •
-                case 0xA9: append_utf8(out, 0x00A9); break; // ©
-                case 0xAE: append_utf8(out, 0x00AE); break; // ®
-                case 0xB0: append_utf8(out, 0x00B0); break; // °
+                case 0x95: append_utf8(out, 0x2022); break;
+                case 0xA9: append_utf8(out, 0x00A9); break;
+                case 0xAE: append_utf8(out, 0x00AE); break;
+                case 0xB0: append_utf8(out, 0x00B0); break;
                 default: out.push_back(' '); break;
             }
         }
@@ -132,7 +140,8 @@ inline std::string utf8_to_lower_ru(const std::string& s) {
     for (size_t i = 0; i < s.size();) {
         unsigned char b0 = static_cast<unsigned char>(s[i]);
         if (b0 < 0x80) {
-            out.push_back((b0 >= 'A' && b0 <= 'Z') ? static_cast<char>(b0 - 'A' + 'a') : static_cast<char>(b0));
+            out.push_back(
+                (b0 >= 'A' && b0 <= 'Z') ? static_cast<char>(b0 - 'A' + 'a') : static_cast<char>(b0));
             ++i;
         } else if (i + 1 < s.size() && (b0 == 0xD0 || b0 == 0xD1)) {
             unsigned char b1 = static_cast<unsigned char>(s[i + 1]);
@@ -166,7 +175,7 @@ inline std::string normalize_for_match(const std::string& s) {
         unsigned char b0 = static_cast<unsigned char>(low[i]);
         if (i + 1 < low.size() && b0 == 0xD1 && static_cast<unsigned char>(low[i + 1]) == 0x91) {
             out.push_back(static_cast<char>(0xD0));
-            out.push_back(static_cast<char>(0xB5)); // ё -> е
+            out.push_back(static_cast<char>(0xB5));
             i += 2;
         } else {
             out.push_back(low[i]);
@@ -177,10 +186,14 @@ inline std::string normalize_for_match(const std::string& s) {
 }
 
 inline bool parse_uint_dec(const std::string& s, uint32_t& out) {
-    if (s.empty() || s.size() > 8) return false;
+    if (s.empty() || s.size() > 8) {
+        return false;
+    }
     uint32_t val = 0;
     for (char c : s) {
-        if (!is_ascii_digit(c)) return false;
+        if (!is_ascii_digit(c)) {
+            return false;
+        }
         val = val * 10 + static_cast<uint32_t>(c - '0');
     }
     out = val;
@@ -188,14 +201,21 @@ inline bool parse_uint_dec(const std::string& s, uint32_t& out) {
 }
 
 inline bool parse_uint_hex(const std::string& s, uint32_t& out) {
-    if (s.empty() || s.size() > 6) return false;
+    if (s.empty() || s.size() > 6) {
+        return false;
+    }
     uint32_t val = 0;
     for (char c : s) {
         val *= 16;
-        if (c >= '0' && c <= '9') val += static_cast<uint32_t>(c - '0');
-        else if (c >= 'a' && c <= 'f') val += static_cast<uint32_t>(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') val += static_cast<uint32_t>(c - 'A' + 10);
-        else return false;
+        if (c >= '0' && c <= '9') {
+            val += static_cast<uint32_t>(c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            val += static_cast<uint32_t>(c - 'a' + 10);
+        } else if (c >= 'A' && c <= 'F') {
+            val += static_cast<uint32_t>(c - 'A' + 10);
+        } else {
+            return false;
+        }
     }
     out = val;
     return true;
@@ -238,18 +258,42 @@ inline std::string decode_html_entities(const std::string& s) {
                     i = semi + 1;
                     continue;
                 }
-                if (low == "amp") { out.push_back('&'); i = semi + 1; continue; }
-                if (low == "lt") { out.push_back('<'); i = semi + 1; continue; }
-                if (low == "gt") { out.push_back('>'); i = semi + 1; continue; }
+                if (low == "amp") {
+                    out.push_back('&');
+                    i = semi + 1;
+                    continue;
+                }
+                if (low == "lt") {
+                    out.push_back('<');
+                    i = semi + 1;
+                    continue;
+                }
+                if (low == "gt") {
+                    out.push_back('>');
+                    i = semi + 1;
+                    continue;
+                }
                 if (low == "quot" || low == "laquo" || low == "raquo" ||
                     low == "bdquo" || low == "ldquo" || low == "rdquo") {
                     out.push_back('"');
                     i = semi + 1;
                     continue;
                 }
-                if (low == "apos") { out.push_back('\''); i = semi + 1; continue; }
-                if (low == "ruble") { out += "\xE2\x82\xBD"; i = semi + 1; continue; }
-                if (low == "copy") { out += "(c)"; i = semi + 1; continue; }
+                if (low == "apos") {
+                    out.push_back('\'');
+                    i = semi + 1;
+                    continue;
+                }
+                if (low == "ruble") {
+                    out += "\xE2\x82\xBD";
+                    i = semi + 1;
+                    continue;
+                }
+                if (low == "copy") {
+                    out += "(c)";
+                    i = semi + 1;
+                    continue;
+                }
 
                 if (!ent.empty() && ent[0] == '#') {
                     uint32_t cp = 0;
@@ -260,7 +304,8 @@ inline std::string decode_html_entities(const std::string& s) {
                         ok = parse_uint_dec(ent.substr(1), cp);
                     }
                     if (ok && cp > 0) {
-                        if (cp == 0xA0 || cp == 0x2002 || cp == 0x2003 || cp == 0x2009 || cp == 0x202F) {
+                        if (cp == 0xA0 || cp == 0x2002 || cp == 0x2003 ||
+                            cp == 0x2009 || cp == 0x202F) {
                             out.push_back(' ');
                         } else if (cp == 0x2013 || cp == 0x2014 || cp == 0x2212) {
                             out.push_back('-');
@@ -282,21 +327,33 @@ inline std::string decode_html_entities(const std::string& s) {
 }
 
 inline bool is_boundary_before(const std::string& s, size_t pos) {
-    if (pos == 0) return true;
+    if (pos == 0) {
+        return true;
+    }
     unsigned char prev = static_cast<unsigned char>(s[pos - 1]);
-    if (prev < 0x80) return !(is_ascii_alnum(prev) || prev == '_');
+    if (prev < 0x80) {
+        return !(is_ascii_alnum(prev) || prev == '_');
+    }
     if (pos >= 2) {
         unsigned char b0 = static_cast<unsigned char>(s[pos - 2]);
-        if (b0 == 0xD0 || b0 == 0xD1) return false;
+        if (b0 == 0xD0 || b0 == 0xD1) {
+            return false;
+        }
     }
     return true;
 }
 
 inline bool is_boundary_after(const std::string& s, size_t pos) {
-    if (pos >= s.size()) return true;
+    if (pos >= s.size()) {
+        return true;
+    }
     unsigned char cur = static_cast<unsigned char>(s[pos]);
-    if (cur < 0x80) return !(is_ascii_alnum(cur) || cur == '_');
-    if (pos + 1 < s.size() && (cur == 0xD0 || cur == 0xD1)) return false;
+    if (cur < 0x80) {
+        return !(is_ascii_alnum(cur) || cur == '_');
+    }
+    if (pos + 1 < s.size() && (cur == 0xD0 || cur == 0xD1)) {
+        return false;
+    }
     return true;
 }
 
@@ -315,7 +372,9 @@ inline bool contains_word(const std::string& norm_haystack, const std::string& w
 inline bool has_cyrillic(const std::string& s) {
     for (size_t i = 0; i + 1 < s.size(); ++i) {
         unsigned char b0 = static_cast<unsigned char>(s[i]);
-        if (b0 == 0xD0 || b0 == 0xD1) return true;
+        if (b0 == 0xD0 || b0 == 0xD1) {
+            return true;
+        }
     }
     return false;
 }
@@ -323,8 +382,12 @@ inline bool has_cyrillic(const std::string& s) {
 inline bool has_letters(const std::string& s) {
     for (size_t i = 0; i < s.size(); ++i) {
         unsigned char b = static_cast<unsigned char>(s[i]);
-        if (is_ascii_alpha(static_cast<char>(b))) return true;
-        if (i + 1 < s.size() && (b == 0xD0 || b == 0xD1)) return true;
+        if (is_ascii_alpha(static_cast<char>(b))) {
+            return true;
+        }
+        if (i + 1 < s.size() && (b == 0xD0 || b == 0xD1)) {
+            return true;
+        }
     }
     return false;
 }
@@ -332,7 +395,9 @@ inline bool has_letters(const std::string& s) {
 inline size_t utf8_char_count(const std::string& s) {
     size_t cnt = 0;
     for (unsigned char c : s) {
-        if ((c & 0xC0) != 0x80) ++cnt;
+        if ((c & 0xC0) != 0x80) {
+            ++cnt;
+        }
     }
     return cnt;
 }
