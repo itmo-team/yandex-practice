@@ -40,6 +40,9 @@ bool is_block_or_http_error(const ParsedHtml& parsed) {
 
 void merge_split_prefix_lines(std::vector<HtmlLine>& lines) {
     for (size_t i = 0; i + 1 < lines.size(); ++i) {
+        if (lines[i].is_table_row || lines[i + 1].is_table_row) {
+            continue;
+        }
         std::string norm = parser_detail::normalize_for_match(lines[i].text);
         if ((norm == "от" || norm == "до") && !lines[i + 1].text.empty() &&
             parser_detail::is_ascii_digit(lines[i + 1].text[0])) {
@@ -57,7 +60,6 @@ bool is_duration_only_line(const std::string& norm) {
     if (norm.rfind("длительность", 0) == 0 || norm.rfind("время ", 0) == 0) {
         return true;
     }
-    // Строки длительности начинаются с цифры, "от" или "до" (не отсекаем "Первичный прием" и "Ремонт часов")
     bool starts_quant = parser_detail::is_ascii_digit(norm[0]) ||
                         norm.rfind("от ", 0) == 0 ||
                         norm.rfind("до ", 0) == 0 ||
@@ -78,7 +80,6 @@ bool is_tech_image_id(const std::string& s) {
     if (parser_detail::has_cyrillic(s) || s.find(' ') != std::string::npos) {
         return false;
     }
-    // Сплошной латинско-цифровой код без пробелов и дефисов длиной >= 6 (напр. HE5A7995, 64c8e677)
     if (s.find('-') == std::string::npos && s.size() >= 6) {
         bool has_alpha = false;
         int digits = 0;
@@ -126,8 +127,6 @@ bool is_skip_title_candidate(const HtmlLine& line) {
     if (!parser_detail::has_letters(line_text)) {
         return true;
     }
-
-    // Явные заголовки h1..h6 не отбрасываем по длине и точке в конце
     if (line.is_heading) {
         return false;
     }
@@ -166,7 +165,6 @@ std::string try_service_from_trailing(const std::string& trailing) {
     if (cleaned.empty() || !parser_detail::has_letters(cleaned)) {
         return "";
     }
-    // Если хвост — это только единица измерения (напр. "/ зуб"), не считаем его названием услуги
     std::string unit = parser_detail::extract_explicit_raw_unit(cleaned);
     if (!unit.empty() && parser_detail::utf8_char_count(cleaned) <= 18) {
         return "";
@@ -177,6 +175,20 @@ std::string try_service_from_trailing(const std::string& trailing) {
         return "";
     }
     return cleaned;
+}
+
+bool is_standalone_condition_note(const std::string& text) {
+    std::string norm = parser_detail::normalize_for_match(text);
+    if (norm.empty() || parser_detail::utf8_char_count(norm) > 80) {
+        return false;
+    }
+    return norm.rfind("запчаст", 0) == 0 || norm.rfind("детал", 0) == 0 ||
+           norm.rfind("материал", 0) == 0 || norm.rfind("выезд", 0) == 0 ||
+           norm.rfind("диагностик", 0) == 0 || norm.rfind("демонтаж", 0) == 0 ||
+           norm.rfind("при ", 0) == 0 || norm.rfind("услов", 0) == 0 ||
+           norm.rfind("*", 0) == 0 ||
+           norm.find("оплачивается отдельно") != std::string::npos ||
+           norm.find("оплачиваются отдельно") != std::string::npos;
 }
 
 }  // namespace
@@ -242,11 +254,18 @@ std::optional<std::vector<RawOffer>> Parser::Parse(
                 ? parser_detail::extract_explicit_raw_conditions(raw_op)
                 : pm.raw_conditions;
 
+            // Если в карточке условие вынесено в следующую строку-примечание
+            if (raw_cond.empty() && !parsed.lines[i].is_table_row &&
+                i + 1 < parsed.lines.size() && line_matches[i + 1].empty() &&
+                !parsed.lines[i + 1].is_heading &&
+                is_standalone_condition_note(parsed.lines[i + 1].text)) {
+                raw_cond = parser_detail::extract_explicit_raw_conditions(parsed.lines[i + 1].text);
+            }
+
             std::string norm_op = parser_detail::normalize_for_match(raw_op);
             std::string norm_unit = parser_detail::normalize_for_match(raw_unit);
             std::string norm_cond = parser_detail::normalize_for_match(raw_cond);
 
-            // Учитываем unit и conditions в ключе дедупликации, чтобы одинаковые цены для разных единиц не терялись
             std::string dedup_key = norm_op + "|" + pm.raw_price + "|" + norm_unit + "|" + norm_cond;
             if (!dedup_page_offers.insert(dedup_key).second) {
                 continue;

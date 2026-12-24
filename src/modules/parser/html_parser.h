@@ -8,11 +8,23 @@
 
 namespace prices::parser_detail {
 
+enum class TableColRole {
+    kUnknown,
+    kService,
+    kPrice,
+    kUnit,
+    kConditions,
+    kNonPrice,
+};
+
 struct HtmlLine {
     std::string text;
     bool is_heading = false;
     bool is_table_row = false;
     bool has_price_attr = false;
+    std::vector<std::string> cells;
+    std::vector<TableColRole> cell_roles;
+    std::vector<bool> cell_has_price_attr;
 };
 
 struct PageMetadata {
@@ -158,6 +170,98 @@ inline bool is_noise_class_container(const std::string& tag, const std::string& 
     return false;
 }
 
+inline bool has_price_attr_in(const std::string& low_attrs) {
+    return low_attrs.find("price") != std::string::npos ||
+           low_attrs.find("cost") != std::string::npos ||
+           low_attrs.find("tarif") != std::string::npos ||
+           low_attrs.find("amount") != std::string::npos;
+}
+
+inline TableColRole classify_header_cell(const std::string& cell) {
+    std::string norm = normalize_for_match(cell);
+    if (norm.empty()) {
+        return TableColRole::kUnknown;
+    }
+
+    // Неценовые числовые/служебные колонки
+    if (norm.find("№") != std::string::npos || norm == "n" || norm == "n п/п" ||
+        contains_word(norm, "код") || contains_word(norm, "id") ||
+        norm.find("артикул") != std::string::npos || norm.find("гарант") != std::string::npos ||
+        norm.find("срок") != std::string::npos || norm.find("длительн") != std::string::npos ||
+        norm.find("продолжительн") != std::string::npos || norm.find("время") != std::string::npos ||
+        norm.find("кол-во") != std::string::npos || norm.find("количеств") != std::string::npos ||
+        norm.find("рейтинг") != std::string::npos || norm.find("отзыв") != std::string::npos ||
+        norm.find("категор") != std::string::npos || norm.find("раздел") != std::string::npos) {
+        return TableColRole::kNonPrice;
+    }
+    if ((norm.find("мин.") != std::string::npos || contains_word(norm, "мин")) &&
+        norm.find("цен") == std::string::npos && norm.find("стоим") == std::string::npos &&
+        norm.find("заказ") == std::string::npos) {
+        return TableColRole::kNonPrice;
+    }
+
+    if (norm.find("ед.") != std::string::npos || norm.find("единиц") != std::string::npos) {
+        return TableColRole::kUnit;
+    }
+    if (norm.find("услов") != std::string::npos || norm.find("примечан") != std::string::npos ||
+        norm.find("комментар") != std::string::npos || norm.find("мин. заказ") != std::string::npos ||
+        norm.find("минимальный заказ") != std::string::npos) {
+        return TableColRole::kConditions;
+    }
+    if (norm.find("цен") != std::string::npos || norm.find("стоим") != std::string::npos ||
+        norm.find("прайс") != std::string::npos || norm.find("тариф") != std::string::npos ||
+        norm.find("оплат") != std::string::npos || norm.find("руб") != std::string::npos ||
+        norm.find("\xE2\x82\xBD") != std::string::npos || norm == "от" || norm == "до") {
+        return TableColRole::kPrice;
+    }
+    if (norm.find("услуг") != std::string::npos || norm.find("наименован") != std::string::npos ||
+        norm.find("операц") != std::string::npos || norm.find("назван") != std::string::npos ||
+        norm.find("вид работ") != std::string::npos || norm == "работы" || norm == "работа") {
+        return TableColRole::kService;
+    }
+    return TableColRole::kUnknown;
+}
+
+inline bool looks_like_header_row(const std::vector<std::string>& cells, bool had_th) {
+    if (cells.empty()) {
+        return false;
+    }
+    if (had_th) {
+        // Валидная строка с <th> без цифр-цен внутри
+        bool any_role = false;
+        for (const auto& c : cells) {
+            if (classify_header_cell(c) != TableColRole::kUnknown) {
+                any_role = true;
+                break;
+            }
+        }
+        if (any_role) {
+            return true;
+        }
+        for (const auto& c : cells) {
+            for (char ch : c) {
+                if (is_ascii_digit(ch)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    int recognized = 0;
+    for (const auto& c : cells) {
+        for (char ch : c) {
+            if (is_ascii_digit(ch)) {
+                return false;
+            }
+        }
+        if (classify_header_cell(c) != TableColRole::kUnknown) {
+            ++recognized;
+        }
+    }
+    return recognized >= 2;
+}
+
 inline size_t skip_rawtext_tag_body(const std::string& html, size_t start_pos, const std::string& tag) {
     std::string close_pat = "</" + tag;
     size_t search_pos = start_pos;
@@ -179,6 +283,11 @@ inline size_t skip_rawtext_tag_body(const std::string& html, size_t start_pos, c
     return html.size();
 }
 
+struct TableState {
+    std::vector<TableColRole> col_roles;
+    size_t row_idx = 0;
+};
+
 inline ParsedHtml parse_impl(const std::string& html,
                              const std::string& fallback_source,
                              bool skip_nav_footer) {
@@ -196,6 +305,13 @@ inline ParsedHtml parse_impl(const std::string& html,
     bool in_title = false;
     bool in_h1 = false;
     bool in_tr = false;
+    bool in_cell = false;
+    bool cur_row_had_th = false;
+
+    std::vector<TableState> table_stack;
+    std::vector<std::string> cur_row_cells;
+    std::vector<bool> cur_row_cell_price_attr;
+    bool cur_cell_has_price_attr = false;
 
     std::string title_buf;
     std::string h1_buf;
@@ -203,7 +319,88 @@ inline ParsedHtml parse_impl(const std::string& html,
     bool cur_is_heading = false;
     bool cur_has_price_attr = false;
 
+    auto flush_cell = [&]() {
+        std::string clean = collapse_spaces(decode_html_entities(cur_buf));
+        cur_row_cells.push_back(clean);
+        cur_row_cell_price_attr.push_back(cur_cell_has_price_attr);
+        cur_buf.clear();
+        cur_cell_has_price_attr = false;
+        in_cell = false;
+    };
+
     auto flush_line = [&](bool force_table_row) {
+        if (force_table_row) {
+            if (in_cell || !cur_buf.empty()) {
+                flush_cell();
+            }
+
+            // Удаляем полностью пустые хвостовые/начальные фиктивные пустоты, если вся строка пустая
+            bool any_nonempty = false;
+            for (const auto& c : cur_row_cells) {
+                if (!c.empty()) {
+                    any_nonempty = true;
+                    break;
+                }
+            }
+            if (!any_nonempty) {
+                cur_row_cells.clear();
+                cur_row_cell_price_attr.clear();
+                cur_row_had_th = false;
+                cur_is_heading = false;
+                cur_has_price_attr = false;
+                return;
+            }
+
+            TableState* cur_table = table_stack.empty() ? nullptr : &table_stack.back();
+            if (cur_table && cur_table->col_roles.empty() &&
+                looks_like_header_row(cur_row_cells, cur_row_had_th)) {
+                for (const auto& c : cur_row_cells) {
+                    cur_table->col_roles.push_back(classify_header_cell(c));
+                }
+                ++cur_table->row_idx;
+                cur_row_cells.clear();
+                cur_row_cell_price_attr.clear();
+                cur_row_had_th = false;
+                cur_is_heading = false;
+                cur_has_price_attr = false;
+                return;
+            }
+
+            HtmlLine line;
+            line.is_table_row = true;
+            line.is_heading = false;
+            line.has_price_attr = cur_has_price_attr;
+
+            for (size_t idx = 0; idx < cur_row_cells.size(); ++idx) {
+                if (cur_row_cells[idx].empty()) {
+                    continue;
+                }
+                if (!line.text.empty()) {
+                    line.text += " | ";
+                }
+                line.text += cur_row_cells[idx];
+                line.cells.push_back(cur_row_cells[idx]);
+                line.cell_has_price_attr.push_back(cur_row_cell_price_attr[idx]);
+                TableColRole role = (cur_table && idx < cur_table->col_roles.size())
+                    ? cur_table->col_roles[idx]
+                    : TableColRole::kUnknown;
+                line.cell_roles.push_back(role);
+            }
+
+            if (cur_table) {
+                ++cur_table->row_idx;
+            }
+            if (!line.text.empty()) {
+                result.lines.push_back(std::move(line));
+            }
+            cur_row_cells.clear();
+            cur_row_cell_price_attr.clear();
+            cur_row_had_th = false;
+            cur_is_heading = false;
+            cur_has_price_attr = false;
+            return;
+        }
+
         std::string decoded = decode_html_entities(cur_buf);
         std::string clean = collapse_spaces(decoded);
         while (!clean.empty() && (clean.front() == '|' || clean.back() == '|')) {
@@ -219,7 +416,7 @@ inline ParsedHtml parse_impl(const std::string& html,
             HtmlLine line;
             line.text = clean;
             line.is_heading = cur_is_heading;
-            line.is_table_row = force_table_row;
+            line.is_table_row = false;
             line.has_price_attr = cur_has_price_attr;
             result.lines.push_back(std::move(line));
         }
@@ -342,6 +539,7 @@ inline ParsedHtml parse_impl(const std::string& html,
             if (skip_nav_footer && is_noise_tag(tag)) {
                 if (!is_closing && !is_self_closing) {
                     flush_line(in_tr);
+                    in_tr = false;
                     ++noise_depth;
                 } else if (is_closing && noise_depth > 0) {
                     --noise_depth;
@@ -355,6 +553,7 @@ inline ParsedHtml parse_impl(const std::string& html,
 
             if (!is_closing && !is_self_closing && is_noise_class_container(tag, attrs)) {
                 flush_line(in_tr);
+                in_tr = false;
                 class_skip_tag = tag;
                 class_skip_depth = 1;
                 continue;
@@ -366,30 +565,79 @@ inline ParsedHtml parse_impl(const std::string& html,
 
             if (!is_closing) {
                 std::string low_attrs = ascii_lower(attrs);
-                if (low_attrs.find("price") != std::string::npos ||
-                    low_attrs.find("cost") != std::string::npos ||
-                    low_attrs.find("tarif") != std::string::npos ||
-                    low_attrs.find("amount") != std::string::npos) {
+                bool price_hint = has_price_attr_in(low_attrs);
+                if (price_hint) {
                     cur_has_price_attr = true;
+                    if (in_cell) {
+                        cur_cell_has_price_attr = true;
+                    }
                 }
-                if (is_heading_tag(tag)) {
+
+                if (tag == "table") {
+                    if (in_tr) {
+                        flush_line(true);
+                        in_tr = false;
+                    } else {
+                        flush_line(false);
+                    }
+                    table_stack.push_back(TableState{});
+                } else if (tag == "tr") {
+                    if (in_tr) {
+                        flush_line(true);
+                    } else {
+                        flush_line(false);
+                    }
+                    in_tr = true;
+                    in_cell = false;
+                    cur_row_had_th = false;
+                    cur_row_cells.clear();
+                    cur_row_cell_price_attr.clear();
+                } else if (tag == "td" || tag == "th") {
+                    if (!in_tr) {
+                        flush_line(false);
+                        in_tr = true;
+                    } else if (in_cell) {
+                        flush_cell();
+                    }
+                    in_cell = true;
+                    cur_cell_has_price_attr = price_hint;
+                    if (tag == "th") {
+                        cur_row_had_th = true;
+                    }
+                } else if (in_tr) {
+                    // Внутри табличной ячейки блочные теги не разрывают строку таблицы
+                    if ((is_block_tag(tag) || tag == "br") &&
+                        !cur_buf.empty() && !is_ascii_space(cur_buf.back())) {
+                        cur_buf.push_back(' ');
+                    }
+                } else if (is_heading_tag(tag)) {
                     flush_line(false);
                     cur_is_heading = true;
-                } else if (tag == "tr") {
-                    flush_line(false);
-                    in_tr = true;
                 } else if (is_block_tag(tag)) {
                     flush_line(false);
                 }
             } else {
                 if (tag == "td" || tag == "th") {
-                    std::string trimmed_cur = trim(cur_buf);
-                    if (!trimmed_cur.empty() && trimmed_cur.back() != '|') {
-                        cur_buf += " | ";
+                    if (in_tr) {
+                        flush_cell();
                     }
-                } else if (tag == "tr" || tag == "table") {
-                    flush_line(in_tr);
-                    in_tr = false;
+                } else if (tag == "tr") {
+                    if (in_tr) {
+                        flush_line(true);
+                        in_tr = false;
+                    }
+                } else if (tag == "table") {
+                    if (in_tr) {
+                        flush_line(true);
+                        in_tr = false;
+                    }
+                    if (!table_stack.empty()) {
+                        table_stack.pop_back();
+                    }
+                } else if (in_tr) {
+                    if (is_block_tag(tag) && !cur_buf.empty() && !is_ascii_space(cur_buf.back())) {
+                        cur_buf.push_back(' ');
+                    }
                 } else if (is_heading_tag(tag)) {
                     cur_is_heading = true;
                     flush_line(false);
