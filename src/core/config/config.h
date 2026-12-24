@@ -7,6 +7,8 @@
 struct Config {
     public:
         std::filesystem::path sources_path;
+        std::filesystem::path operations_path;
+        std::filesystem::path model_path;
         std::filesystem::path database_path;
         std::filesystem::path storage_path;
         std::filesystem::path log_path;
