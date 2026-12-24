@@ -1,5 +1,7 @@
 /build/
 /cmake-build-*/
+/models/*
+!/models/.gitkeep
 
 /var/
 /logs/
