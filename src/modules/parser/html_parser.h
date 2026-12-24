@@ -183,7 +183,6 @@ inline TableColRole classify_header_cell(const std::string& cell) {
         return TableColRole::kUnknown;
     }
 
-    // Неценовые числовые/служебные колонки
     if (norm.find("№") != std::string::npos || norm == "n" || norm == "n п/п" ||
         contains_word(norm, "код") || contains_word(norm, "id") ||
         norm.find("артикул") != std::string::npos || norm.find("гарант") != std::string::npos ||
@@ -208,15 +207,24 @@ inline TableColRole classify_header_cell(const std::string& cell) {
         norm.find("минимальный заказ") != std::string::npos) {
         return TableColRole::kConditions;
     }
+
+    // Колонки "Работа", "Запчасти", "Материалы" в прайсах задают отдельные цены
+    if (norm == "работа" || norm == "работы" || norm.find("стоимость работ") != std::string::npos ||
+        norm.find("цена работ") != std::string::npos || norm == "запчасти" || norm == "детали" ||
+        norm == "материалы" || norm == "комплектующие" || norm.find("стоимость запчаст") != std::string::npos) {
+        return TableColRole::kPrice;
+    }
+
     if (norm.find("цен") != std::string::npos || norm.find("стоим") != std::string::npos ||
         norm.find("прайс") != std::string::npos || norm.find("тариф") != std::string::npos ||
         norm.find("оплат") != std::string::npos || norm.find("руб") != std::string::npos ||
         norm.find("\xE2\x82\xBD") != std::string::npos || norm == "от" || norm == "до") {
         return TableColRole::kPrice;
     }
+
     if (norm.find("услуг") != std::string::npos || norm.find("наименован") != std::string::npos ||
         norm.find("операц") != std::string::npos || norm.find("назван") != std::string::npos ||
-        norm.find("вид работ") != std::string::npos || norm == "работы" || norm == "работа") {
+        norm.find("вид работ") != std::string::npos || norm.find("описан") != std::string::npos) {
         return TableColRole::kService;
     }
     return TableColRole::kUnknown;
@@ -227,7 +235,6 @@ inline bool looks_like_header_row(const std::vector<std::string>& cells, bool ha
         return false;
     }
     if (had_th) {
-        // Валидная строка с <th> без цифр-цен внутри
         bool any_role = false;
         for (const auto& c : cells) {
             if (classify_header_cell(c) != TableColRole::kUnknown) {
@@ -285,6 +292,7 @@ inline size_t skip_rawtext_tag_body(const std::string& html, size_t start_pos, c
 
 struct TableState {
     std::vector<TableColRole> col_roles;
+    std::vector<std::string> col_names;
     size_t row_idx = 0;
 };
 
@@ -334,7 +342,6 @@ inline ParsedHtml parse_impl(const std::string& html,
                 flush_cell();
             }
 
-            // Удаляем полностью пустые хвостовые/начальные фиктивные пустоты, если вся строка пустая
             bool any_nonempty = false;
             for (const auto& c : cur_row_cells) {
                 if (!c.empty()) {
@@ -356,6 +363,7 @@ inline ParsedHtml parse_impl(const std::string& html,
                 looks_like_header_row(cur_row_cells, cur_row_had_th)) {
                 for (const auto& c : cur_row_cells) {
                     cur_table->col_roles.push_back(classify_header_cell(c));
+                    cur_table->col_names.push_back(c);
                 }
                 ++cur_table->row_idx;
                 cur_row_cells.clear();
@@ -605,7 +613,6 @@ inline ParsedHtml parse_impl(const std::string& html,
                         cur_row_had_th = true;
                     }
                 } else if (in_tr) {
-                    // Внутри табличной ячейки блочные теги не разрывают строку таблицы
                     if ((is_block_tag(tag) || tag == "br") &&
                         !cur_buf.empty() && !is_ascii_space(cur_buf.back())) {
                         cur_buf.push_back(' ');

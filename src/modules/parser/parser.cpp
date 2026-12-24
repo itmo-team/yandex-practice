@@ -107,7 +107,9 @@ bool is_skip_title_candidate(const HtmlLine& line) {
     static const char* kExactNoise[] = {
         "-", "—", "подробнее", "записаться", "запись на прием", "подробнее записаться",
         "узнать подробнее", "заказать", "выбрать", "стоимость", "цены", "прайс",
-        "прайс-лист", "услуги", "наши цены", "другие услуги", "назад", "на главную"
+        "прайс-лист", "услуги", "наши цены", "другие услуги", "назад", "на главную",
+        "вызвать мастера", "заказать звонок", "оставить заявку", "обратный звонок",
+        "вызов мастера"
     };
     for (const char* w : kExactNoise) {
         if (norm == w) {
@@ -177,9 +179,32 @@ std::string try_service_from_trailing(const std::string& trailing) {
     return cleaned;
 }
 
+bool is_generic_service_word(const std::string& op) {
+    std::string n = parser_detail::normalize_for_match(op);
+    return n == "ремонт" || n == "услуга" || n == "услуги" || n == "работы" || n == "работа" || n == "монтаж";
+}
+
+bool is_footnote_line(const std::string& text) {
+    std::string s = parser_detail::trim(text);
+    if (s.empty()) {
+        return false;
+    }
+    if (s[0] == '*') {
+        return true;
+    }
+    std::string norm = parser_detail::normalize_for_match(s);
+    if (norm.rfind("при отказе", 0) == 0 ||
+        norm.rfind("в случае отказа", 0) == 0 ||
+        norm.rfind("сноска", 0) == 0 ||
+        norm.rfind("примечание", 0) == 0) {
+        return true;
+    }
+    return false;
+}
+
 bool is_standalone_condition_note(const std::string& text) {
     std::string norm = parser_detail::normalize_for_match(text);
-    if (norm.empty() || parser_detail::utf8_char_count(norm) > 80) {
+    if (norm.empty() || parser_detail::utf8_char_count(norm) > 100) {
         return false;
     }
     return norm.rfind("запчаст", 0) == 0 || norm.rfind("детал", 0) == 0 ||
@@ -215,6 +240,18 @@ std::optional<std::vector<RawOffer>> Parser::Parse(
         line_matches[i] = parser_detail::extract_raw_prices_from_line(parsed.lines[i]);
     }
 
+    std::string page_footnote_cond;
+    for (size_t i = parsed.lines.size(); i > 0; --i) {
+        const auto& line = parsed.lines[i - 1];
+        if (is_footnote_line(line.text)) {
+            std::string cond = parser_detail::extract_explicit_raw_conditions(line.text);
+            if (!cond.empty()) {
+                page_footnote_cond = cond;
+                break;
+            }
+        }
+    }
+
     std::vector<RawOffer> offers;
     std::unordered_set<std::string> dedup_page_offers;
     std::unordered_map<std::string, int> local_key_counts;
@@ -225,14 +262,21 @@ std::optional<std::vector<RawOffer>> Parser::Parse(
             continue;
         }
 
+        if (is_footnote_line(parsed.lines[i].text) && !page_footnote_cond.empty()) {
+            continue;
+        }
+
         for (const auto& pm : matches) {
             if (!pm.found) {
                 continue;
             }
 
             std::string raw_op = pm.inline_service;
-            if (raw_op.empty()) {
-                raw_op = find_service_title_backward(parsed.lines, line_matches, i, "");
+            if (raw_op.empty() || is_generic_service_word(raw_op)) {
+                std::string backward_title = find_service_title_backward(parsed.lines, line_matches, i, "");
+                if (!backward_title.empty()) {
+                    raw_op = backward_title;
+                }
             }
             if (raw_op.empty()) {
                 raw_op = try_service_from_trailing(pm.trailing_context);
@@ -254,12 +298,22 @@ std::optional<std::vector<RawOffer>> Parser::Parse(
                 ? parser_detail::extract_explicit_raw_conditions(raw_op)
                 : pm.raw_conditions;
 
-            // Если в карточке условие вынесено в следующую строку-примечание
             if (raw_cond.empty() && !parsed.lines[i].is_table_row &&
                 i + 1 < parsed.lines.size() && line_matches[i + 1].empty() &&
                 !parsed.lines[i + 1].is_heading &&
                 is_standalone_condition_note(parsed.lines[i + 1].text)) {
                 raw_cond = parser_detail::extract_explicit_raw_conditions(parsed.lines[i + 1].text);
+            }
+
+            if (!page_footnote_cond.empty() &&
+                (parsed.lines[i].text.find('*') != std::string::npos ||
+                 raw_op.find('*') != std::string::npos ||
+                 pm.raw_price.find("бесплатно") != std::string::npos)) {
+                if (raw_cond.find(page_footnote_cond) == std::string::npos) {
+                    raw_cond = raw_cond.empty()
+                        ? page_footnote_cond
+                        : (raw_cond + "; " + page_footnote_cond);
+                }
             }
 
             std::string norm_op = parser_detail::normalize_for_match(raw_op);

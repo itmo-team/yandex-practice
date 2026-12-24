@@ -19,7 +19,6 @@ struct RawPriceMatch {
     std::string trailing_context;
 };
 
-// Прототипы публичных хелперов (используются внутри detail)
 inline std::string extract_explicit_raw_unit(const std::string& text);
 inline std::string extract_explicit_raw_conditions(const std::string& text);
 
@@ -63,7 +62,7 @@ inline bool check_currency_after(const std::string& s, size_t pos, size_t& end_p
         return false;
     }
 
-    if (starts_with_at(s, p, "\xE2\x82\xBD")) {
+    if (starts_with_at(s, p, "\xE2\x82\xBD")) { // ₽
         end_pos = p + 3;
         return true;
     }
@@ -110,6 +109,32 @@ inline bool check_currency_after(const std::string& s, size_t pos, size_t& end_p
     return false;
 }
 
+inline bool check_currency_prefix_before(const std::string& s, size_t num_pos, size_t& cur_start) {
+    size_t p = num_pos;
+    while (p > 0 && is_ascii_space(s[p - 1])) {
+        --p;
+    }
+    if (p >= 3 && starts_with_at(s, p - 3, "\xE2\x82\xBD")) {
+        cur_start = p - 3;
+        return true;
+    }
+    if (p >= 4) {
+        std::string low4 = ascii_lower(s.substr(p - 4, 4));
+        if (low4 == "руб." || low4 == "руб ") {
+            cur_start = p - 4;
+            return true;
+        }
+    }
+    if (p >= 2) {
+        std::string low2 = ascii_lower(s.substr(p - 2, 2));
+        if (low2 == "р." || low2 == "р ") {
+            cur_start = p - 2;
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool is_nonprice_prefix(const std::string& norm_line, size_t num_pos) {
     if (num_pos == 0) {
         return false;
@@ -119,6 +144,7 @@ inline bool is_nonprice_prefix(const std::string& norm_line, size_t num_pos) {
     return left.find("№") != std::string::npos || left.find("©") != std::string::npos ||
            left.find("ст.") != std::string::npos || left.find("инн") != std::string::npos ||
            left.find("огрн") != std::string::npos || left.find("тел.") != std::string::npos ||
+           left.find("тел:") != std::string::npos || left.find("тел ") != std::string::npos ||
            left.find("арт.") != std::string::npos || left.find("арт ") != std::string::npos ||
            left.find("код ") != std::string::npos || left.find("all-on-") != std::string::npos ||
            left.find("zoom") != std::string::npos;
@@ -203,7 +229,6 @@ inline bool parse_number_at(const std::string& s,
 
     long long frac_kopecks = 0;
     if (cur < s.size() && (s[cur] == '.' || s[cur] == ',')) {
-        // Отсекаем даты вида 28.01.2026
         if (s[cur] == '.' && cur + 3 < s.size() &&
             is_ascii_digit(s[cur + 1]) && is_ascii_digit(s[cur + 2]) &&
             s[cur + 3] == '.') {
@@ -269,7 +294,6 @@ inline bool has_nonprice_unit_after(const std::string& s, size_t pos) {
     if (p >= s.size()) {
         return false;
     }
-    // Если после числа идёт '/', это единица тарификации (/км, /час, /шт.), а не длительность
     if (s[p] == '/') {
         return false;
     }
@@ -281,7 +305,8 @@ inline bool has_nonprice_unit_after(const std::string& s, size_t pos) {
     static const char* kStopPrefixes[] = {
         "мин", "час", "сек", "дн", "дня", "дне", "нед", "мес", "год", "лет",
         "прием", "отзыв", "мм", "см", "мг", "мл", "кг", "шт", "ед",
-        "этап", "имплант", "зуб", "бал", "гр", "раз", "день", "чел", "пациент"
+        "этап", "имплант", "зуб", "бал", "гр", "раз", "день", "чел", "пациент",
+        "об/мин", "об/м", "вт", "квт", "ватт", "л", "литр", "бар", "гц", "v", "w"
     };
     if (!tail.empty() && tail[0] == '%') {
         return true;
@@ -319,12 +344,18 @@ inline bool detect_prefix_keyword(const std::string& s,
     return false;
 }
 
+inline bool is_currency_token(const std::string& norm) {
+    return norm == "\xE2\x82\xBD" || norm == "руб" || norm == "руб." ||
+           norm == "рублей" || norm == "рубля" || norm == "р" || norm == "р." ||
+           norm == "rub" || norm == "rur";
+}
+
 inline std::string clean_service_fragment(std::string s) {
     s = trim(s);
     while (!s.empty()) {
         size_t len = s.size();
         char c = s.back();
-        if (c == '|' || c == ':' || c == '-' || c == ',' || c == ';' || c == ' ') {
+        if (c == '|' || c == ':' || c == '-' || c == ',' || c == ';' || c == ' ' || c == '*') {
             s.pop_back();
             continue;
         }
@@ -339,7 +370,7 @@ inline std::string clean_service_fragment(std::string s) {
     }
     while (!s.empty()) {
         char c = s.front();
-        if (c == '|' || c == ':' || c == '-' || c == ',' || c == ';' || c == ' ') {
+        if (c == '|' || c == ':' || c == '-' || c == ',' || c == ';' || c == ' ' || c == '*') {
             s.erase(s.begin());
             continue;
         }
@@ -351,10 +382,52 @@ inline std::string clean_service_fragment(std::string s) {
         break;
     }
     s = trim(s);
+
+    if (s.size() >= 3 && s.rfind("\xE2\x82\xBD") == s.size() - 3) {
+        s.erase(s.size() - 3);
+        s = trim(s);
+    }
+    if (s.size() >= 3 && s.find("\xE2\x82\xBD") == 0) {
+        s.erase(0, 3);
+        s = trim(s);
+    }
+
+    std::string low = utf8_to_lower_ru(s);
+    if (is_currency_token(normalize_for_match(low))) {
+        return "";
+    }
+
+    for (const std::string& pat : { "руб.", "руб", "р." }) {
+        if (low.size() >= pat.size() && low.rfind(pat) == low.size() - pat.size()) {
+            s.erase(s.size() - pat.size());
+            s = trim(s);
+            break;
+        }
+    }
+
+    // Удаление рекламных приставок вроде "Скидка -20%! Всего"
     std::string norm = normalize_for_match(s);
+    if (norm.rfind("скидка", 0) == 0 || norm.rfind("акция", 0) == 0 ||
+        norm.rfind("всего", 0) == 0 || norm == "всего") {
+        size_t ex = s.find_first_of("!.:;");
+        if (ex != std::string::npos) {
+            s = trim(s.substr(ex + 1));
+            std::string n2 = normalize_for_match(s);
+            if (n2.rfind("всего", 0) == 0) {
+                size_t sp = s.find(' ');
+                s = (sp != std::string::npos) ? trim(s.substr(sp + 1)) : "";
+            }
+        } else {
+            return "";
+        }
+    }
+
+    norm = normalize_for_match(s);
     if (norm == "цена" || norm == "стоимость" || norm == "подробнее" ||
         norm == "записаться" || norm == "подробнее записаться" ||
-        norm == "заказать" || norm == "выбрать") {
+        norm == "заказать" || norm == "выбрать" || norm == "вызвать мастера" ||
+        norm == "заказать звонок" || norm == "оставить заявку" || norm == "купить" ||
+        norm == "работа" || norm == "запчасти") {
         return "";
     }
     return s;
@@ -389,7 +462,8 @@ inline bool is_standalone_price_segment(const std::string& seg,
     std::string left = normalize_for_match(seg.substr(0, match_start));
     std::string right = normalize_for_match(seg.substr(match_end));
 
-    for (const char* btn : { "записаться", "подробнее", "заказать", "выбрать" }) {
+    for (const char* btn : { "записаться", "подробнее", "заказать", "выбрать",
+                             "вызвать мастера", "заказать звонок", "оставить заявку" }) {
         size_t p = right.find(btn);
         if (p != std::string::npos) {
             right.erase(p, std::string(btn).size());
@@ -444,8 +518,7 @@ inline bool is_missing_price_dash(const std::string& seg) {
 
 inline bool is_currency_only_cell(const std::string& seg) {
     std::string norm = normalize_for_match(seg);
-    return norm == "\xE2\x82\xBD" || norm == "руб" || norm == "руб." ||
-           norm == "р" || norm == "р." || norm == "рублей";
+    return is_currency_token(norm);
 }
 
 inline std::vector<std::string> split_by_pipe(const std::string& s) {
@@ -467,6 +540,36 @@ inline std::vector<std::string> split_by_pipe(const std::string& s) {
         start = p + 1;
     }
     return cells;
+}
+
+inline bool detect_inline_surcharge(const std::string& seg,
+                                    size_t pos,
+                                    std::string& surcharge_text,
+                                    size_t& surcharge_end) {
+    size_t p = skip_spaces_fwd(seg, pos);
+    if (p >= seg.size() || seg[p] != '+') {
+        return false;
+    }
+    size_t q = skip_spaces_fwd(seg, p + 1);
+    if (q >= seg.size()) {
+        return false;
+    }
+
+    size_t end_s = q;
+    bool had_digit = false;
+    while (end_s < seg.size() && seg[end_s] != '|' && seg[end_s] != ';') {
+        if (is_ascii_digit(seg[end_s])) {
+            had_digit = true;
+        }
+        ++end_s;
+    }
+    if (!had_digit) {
+        return false;
+    }
+
+    surcharge_text = trim(seg.substr(p, end_s - p));
+    surcharge_end = end_s;
+    return true;
 }
 
 inline std::vector<RawPriceMatch> extract_from_segment(const std::string& seg,
@@ -498,29 +601,41 @@ inline std::vector<RawPriceMatch> extract_from_segment(const std::string& seg,
         std::string kw;
         size_t match_start = i;
         detect_prefix_keyword(seg, i, kw, match_start);
+        size_t cur_prefix_pos = match_start;
+        if (check_currency_prefix_before(seg, match_start, cur_prefix_pos)) {
+            match_start = cur_prefix_pos;
+        }
+
         if (match_start < last_consumed_end) {
             match_start = i;
             kw.clear();
         }
 
+        size_t after_n1 = n1_end;
+        size_t cur1_end = n1_end;
+        bool has_cur1 = check_currency_after(seg, n1_end, cur1_end);
+        if (has_cur1) {
+            after_n1 = cur1_end;
+        }
+
         bool is_range = false;
         long long n2_kop = 0;
-        size_t match_num_end = n1_end;
+        size_t match_num_end = has_cur1 ? cur1_end : n1_end;
         bool has_frac2 = false;
 
-        size_t after_n1 = skip_spaces_fwd(seg, n1_end);
-        size_t sep_end = after_n1;
+        size_t after_sep = skip_spaces_fwd(seg, after_n1);
+        size_t sep_end = after_sep;
         size_t dlen = 0;
         bool has_range_sep = false;
 
-        if (is_dash_at(seg, after_n1, dlen)) {
+        if (is_dash_at(seg, after_sep, dlen)) {
             has_range_sep = true;
-            sep_end = skip_spaces_fwd(seg, after_n1 + dlen);
-        } else if (after_n1 + 4 <= seg.size()) {
-            std::string maybe_do = normalize_for_match(seg.substr(after_n1, 4));
-            if (maybe_do == "до" && is_boundary_after(seg, after_n1 + 4)) {
+            sep_end = skip_spaces_fwd(seg, after_sep + dlen);
+        } else if (after_sep + 4 <= seg.size()) {
+            std::string maybe_do = normalize_for_match(seg.substr(after_sep, 4));
+            if (maybe_do == "до" && is_boundary_after(seg, after_sep + 4)) {
                 has_range_sep = true;
-                sep_end = skip_spaces_fwd(seg, after_n1 + 4);
+                sep_end = skip_spaces_fwd(seg, after_sep + 4);
             }
         }
 
@@ -539,7 +654,11 @@ inline std::vector<RawPriceMatch> extract_from_segment(const std::string& seg,
         }
 
         size_t cur_end = match_num_end;
-        bool has_currency = check_currency_after(seg, match_num_end, cur_end);
+        bool has_cur2 = check_currency_after(seg, match_num_end, cur_end);
+        bool has_currency = has_cur1 || has_cur2;
+        if (match_start < i) {
+            has_currency = true;
+        }
 
         if (!has_currency && has_nonprice_unit_after(seg, match_num_end)) {
             i = match_num_end;
@@ -580,6 +699,31 @@ inline std::vector<RawPriceMatch> extract_from_segment(const std::string& seg,
             }
         }
 
+        std::string surcharge_txt;
+        size_t sur_end = cur_end;
+        if (detect_inline_surcharge(seg, cur_end, surcharge_txt, sur_end)) {
+            cur_end = sur_end;
+        }
+
+        // Захват последующих оговорок вроде "(в случае отказа — 500 руб.)"
+        std::string clause_cond_txt;
+        size_t p_cond = skip_spaces_fwd(seg, cur_end);
+        if (p_cond < seg.size() && (seg[p_cond] == '(' || starts_with_at(seg, p_cond, "при ") ||
+                                    starts_with_at(seg, p_cond, "в случае "))) {
+            std::string norm_rem = normalize_for_match(seg.substr(p_cond));
+            if (norm_rem.find("отказ") != std::string::npos || norm_rem.find("согласи") != std::string::npos) {
+                size_t end_cond = seg.size();
+                if (seg[p_cond] == '(') {
+                    size_t close_paren = seg.find(')', p_cond);
+                    if (close_paren != std::string::npos) {
+                        end_cond = close_paren + 1;
+                    }
+                }
+                clause_cond_txt = trim(seg.substr(p_cond, end_cond - p_cond));
+                cur_end = end_cond;
+            }
+        }
+
         std::string between_prev = seg.substr(last_consumed_end, match_start - last_consumed_end);
         std::string between_clean = clean_service_fragment(between_prev);
 
@@ -597,6 +741,15 @@ inline std::vector<RawPriceMatch> extract_from_segment(const std::string& seg,
         m.raw_price = trim(seg.substr(match_start, cur_end - match_start));
         m.inline_service = between_clean;
         m.trailing_context = trim(seg.substr(cur_end));
+        if (!surcharge_txt.empty()) {
+            m.raw_conditions = extract_explicit_raw_conditions(surcharge_txt);
+        }
+        if (!clause_cond_txt.empty()) {
+            std::string extra_cond = extract_explicit_raw_conditions(clause_cond_txt);
+            if (!extra_cond.empty()) {
+                m.raw_conditions = m.raw_conditions.empty() ? extra_cond : (m.raw_conditions + "; " + extra_cond);
+            }
+        }
         results.push_back(std::move(m));
 
         last_consumed_end = cur_end;
@@ -614,37 +767,26 @@ inline std::vector<RawPriceMatch> extract_from_segment(const std::string& seg,
         return results;
     }
 
-    // Бесплатно (с сохранением условия вроде "бесплатно при ремонте")
     if (contains_word(norm, "бесплатно") &&
         norm.find("парковк") == std::string::npos &&
         norm.find("wi-fi") == std::string::npos &&
         utf8_char_count(seg) <= 130) {
-        size_t pos = norm.find("бесплатно");
-        bool valid_free = is_table_cell || has_price_attr || allow_bare_any_price ||
-                          norm.find("при ") != std::string::npos || norm == "бесплатно";
-        if (valid_free) {
-            RawPriceMatch m;
-            m.found = true;
-            // Ищем позицию "бесплатно" в исходном seg (через нижний регистр)
-            std::string low_seg = utf8_to_lower_ru(seg);
-            size_t raw_pos = low_seg.find("бесплатно");
-            if (raw_pos != std::string::npos) {
-                m.inline_service = clean_service_fragment(seg.substr(0, raw_pos));
-                m.raw_price = trim(seg.substr(raw_pos));
-                m.trailing_context = m.raw_price;
-            } else {
-                if (pos > 0) {
-                    m.inline_service = clean_service_fragment(seg.substr(0, std::min(pos, seg.size())));
-                }
-                m.raw_price = trim(seg);
-                m.trailing_context = trim(seg);
-            }
-            results.push_back(std::move(m));
-            return results;
+        RawPriceMatch m;
+        m.found = true;
+        std::string low_seg = utf8_to_lower_ru(seg);
+        size_t raw_pos = low_seg.find("бесплатно");
+        if (raw_pos != std::string::npos) {
+            m.inline_service = clean_service_fragment(seg.substr(0, raw_pos));
+            m.raw_price = trim(seg.substr(raw_pos));
+            m.trailing_context = m.raw_price;
+        } else {
+            m.raw_price = trim(seg);
+            m.trailing_context = trim(seg);
         }
+        results.push_back(std::move(m));
+        return results;
     }
 
-    // По договорённости / по запросу
     static const char* kNegotiable[] = {
         "по договоренности", "цена по запросу", "стоимость по запросу",
         "по запросу", "договорная", "по согласованию"
@@ -674,7 +816,6 @@ inline std::vector<RawPriceMatch> extract_from_segment(const std::string& seg,
         return results;
     }
 
-    // Прочерк "—" / "-" или "нет цены" в табличной ячейке
     if (allow_missing_dash && is_missing_price_dash(seg)) {
         RawPriceMatch m;
         m.found = true;
@@ -703,7 +844,6 @@ inline bool match_unit_stem(const std::string& norm,
         return is_boundary_after(norm, after);
     };
 
-    // Варианты со слэшем ("/км", "/ км")
     for (size_t p = 0; (p = norm.find('/', p)) != std::string::npos; ++p) {
         size_t q = skip_spaces_fwd(norm, p + 1);
         if (check_at(q, stem.size())) {
@@ -711,7 +851,6 @@ inline bool match_unit_stem(const std::string& norm,
         }
     }
 
-    // Варианты с предлогами / числителем ("за км", "за 1 км", "в час", "1 км")
     std::string p1 = "за " + stem;
     std::string p2 = "за 1 " + stem;
     std::string p3 = "в " + stem;
@@ -831,7 +970,6 @@ inline std::string extract_explicit_raw_conditions(const std::string& text) {
         add_cond("под ключ");
     }
 
-    // Запчасти / детали / материалы / комплектующие
     if (norm.find("запчаст") != std::string::npos) {
         if (norm.find("отдельно") != std::string::npos || norm.find("без ") != std::string::npos ||
             norm.find("не входят") != std::string::npos) {
@@ -861,9 +999,7 @@ inline std::string extract_explicit_raw_conditions(const std::string& text) {
         add_cond("комплектующие отдельно");
     }
 
-    // Анестезия, коронка, диагностика, выезд, демонтаж
-    if (norm.find("анестез") != std::string::npos &&
-        (norm.find("отдельно") != std::string::npos || norm.find("без ") != std::string::npos)) {
+    if (norm.find("анестез") != std::string::npos) {
         add_cond("анестезия отдельно");
     }
     if (norm.find("коронк") != std::string::npos &&
@@ -874,7 +1010,8 @@ inline std::string extract_explicit_raw_conditions(const std::string& text) {
         add_cond("диагностика отдельно");
     }
     if (norm.find("выезд") != std::string::npos) {
-        if (norm.find("отдельно") != std::string::npos || norm.find("платн") != std::string::npos) {
+        if (norm.find("отдельно") != std::string::npos || norm.find("платн") != std::string::npos ||
+            norm.find("+ выезд") != std::string::npos || norm.find("+выезд") != std::string::npos) {
             add_cond("выезд отдельно");
         } else if (norm.find("бесплатн") != std::string::npos || norm.find("включ") != std::string::npos) {
             add_cond("выезд бесплатный");
@@ -891,27 +1028,18 @@ inline std::string extract_explicit_raw_conditions(const std::string& text) {
         add_cond("минимальный заказ");
     }
 
-    // "бесплатно при ..." или "при ремонте / при заказе / при отказе / при лечении / при условии"
-    size_t free_pri = norm.find("бесплатно при ");
-    if (free_pri != std::string::npos) {
-        size_t end_p = free_pri + 14;
-        while (end_p < norm.size() && norm[end_p] != ',' && norm[end_p] != '.' &&
-               norm[end_p] != ';' && norm[end_p] != ')' && (end_p - free_pri) < 64) {
-            ++end_p;
-        }
-        add_cond(trim(norm.substr(free_pri, end_p - free_pri)));
-    } else {
-        static const char* kPriConds[] = {
-            "при ремонте", "при заказе", "при лечении", "при условии",
-            "при отказе от ремонта", "при отказе", "при замене",
-            "при установке", "при покупке"
-        };
-        for (const char* p : kPriConds) {
-            if (norm.find(p) != std::string::npos) {
-                add_cond(p);
-                break;
-            }
-        }
+    if (norm.find("при отказе") != std::string::npos || norm.find("в случае отказа") != std::string::npos) {
+        add_cond("при отказе от ремонта");
+    } else if (norm.find("при согласии") != std::string::npos) {
+        add_cond("при согласии на ремонт");
+    } else if (norm.find("при ремонте") != std::string::npos) {
+        add_cond("при ремонте");
+    } else if (norm.find("при заказе") != std::string::npos) {
+        add_cond("при заказе");
+    } else if (norm.find("при лечении") != std::string::npos) {
+        add_cond("при лечении");
+    } else if (norm.find("при условии") != std::string::npos) {
+        add_cond("при условии");
     }
 
     if (conds.empty()) {
@@ -939,7 +1067,6 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
         return out;
     }
 
-    // Нетабличная строка или 1 ячейка
     if (!line.is_table_row && line.text.find('|') == std::string::npos) {
         auto matches = detail::extract_from_segment(
             line.text, false, line.has_price_attr, line.has_price_attr, false);
@@ -950,15 +1077,18 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
             } else if (matches[i].inline_service.empty() && !shared_service.empty()) {
                 matches[i].inline_service = shared_service;
             }
-            matches[i].raw_unit = extract_explicit_raw_unit(
-                matches[i].inline_service + " " + matches[i].trailing_context);
-            matches[i].raw_conditions = extract_explicit_raw_conditions(
-                matches[i].inline_service + " " + matches[i].trailing_context);
+            if (matches[i].raw_unit.empty()) {
+                matches[i].raw_unit = extract_explicit_raw_unit(
+                    matches[i].inline_service + " " + matches[i].trailing_context);
+            }
+            if (matches[i].raw_conditions.empty()) {
+                matches[i].raw_conditions = extract_explicit_raw_conditions(
+                    matches[i].inline_service + " " + matches[i].trailing_context);
+            }
         }
         return matches;
     }
 
-    // Табличная строка
     const std::vector<std::string> cells = !line.cells.empty()
         ? line.cells
         : detail::split_by_pipe(line.text);
@@ -972,14 +1102,17 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
         auto matches = detail::extract_from_segment(
             line.text, line.is_table_row, line.has_price_attr, trusted, trusted);
         for (auto& m : matches) {
-            m.raw_unit = extract_explicit_raw_unit(m.inline_service + " " + m.trailing_context);
-            m.raw_conditions = extract_explicit_raw_conditions(
-                m.inline_service + " " + m.trailing_context);
+            if (m.raw_unit.empty()) {
+                m.raw_unit = extract_explicit_raw_unit(m.inline_service + " " + m.trailing_context);
+            }
+            if (m.raw_conditions.empty()) {
+                m.raw_conditions = extract_explicit_raw_conditions(
+                    m.inline_service + " " + m.trailing_context);
+            }
         }
         return matches;
     }
 
-    // Определяем, есть ли в строке явная валюта (чтобы не принимать числа из соседних колонок)
     bool row_has_currency = false;
     bool has_explicit_price_col = false;
     for (size_t c = 0; c < cells.size(); ++c) {
@@ -993,7 +1126,31 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
     }
 
     std::string base_service;
-    std::string pending_label;
+    for (size_t c = 0; c < cells.size(); ++c) {
+        TableColRole role = (c < line.cell_roles.size()) ? line.cell_roles[c] : TableColRole::kUnknown;
+        if (role == TableColRole::kService) {
+            std::string cleaned = detail::clean_service_fragment(cells[c]);
+            if (!cleaned.empty()) {
+                base_service = base_service.empty() ? cleaned : (base_service + " — " + cleaned);
+            }
+        }
+    }
+    if (base_service.empty()) {
+        for (size_t c = 0; c < cells.size(); ++c) {
+            TableColRole role = (c < line.cell_roles.size()) ? line.cell_roles[c] : TableColRole::kUnknown;
+            if (role == TableColRole::kNonPrice || role == TableColRole::kPrice ||
+                role == TableColRole::kUnit || role == TableColRole::kConditions) {
+                continue;
+            }
+            std::string cleaned = detail::clean_service_fragment(cells[c]);
+            if (!cleaned.empty() && has_letters(cleaned) &&
+                !detail::segment_has_explicit_currency(cells[c])) {
+                base_service = cleaned;
+                break;
+            }
+        }
+    }
+
     std::string row_extra_cond;
 
     for (size_t c = 0; c < cells.size(); ++c) {
@@ -1002,21 +1159,10 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
             ? line.cell_has_price_attr[c]
             : line.has_price_attr;
 
-        // 1. Явно неценовые столбцы (№, Код, Артикул, Срок, Гарантия, Кол-во) пропускаем полностью
-        if (role == TableColRole::kNonPrice) {
+        if (role == TableColRole::kNonPrice || role == TableColRole::kService) {
             continue;
         }
 
-        // 2. Столбец названия услуги
-        if (role == TableColRole::kService) {
-            std::string cleaned = detail::clean_service_fragment(cells[c]);
-            if (!cleaned.empty()) {
-                base_service = base_service.empty() ? cleaned : (base_service + " — " + cleaned);
-            }
-            continue;
-        }
-
-        // 3. Столбец единицы измерения
         if (role == TableColRole::kUnit) {
             std::string unit_hit = extract_explicit_raw_unit(cells[c]);
             if (unit_hit.empty()) {
@@ -1028,7 +1174,6 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
             continue;
         }
 
-        // 4. Столбец условий оплаты
         if (role == TableColRole::kConditions) {
             std::string cond_hit = extract_explicit_raw_conditions(cells[c]);
             if (cond_hit.empty() && !detail::is_missing_price_dash(cells[c])) {
@@ -1044,20 +1189,6 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
             continue;
         }
 
-        // 5. Ячейка kPrice или kUnknown:
-        //    - если у строки есть заголовок и роль kUnknown, при наличии колонки kPrice голые числа не берём
-        //    - без заголовка не берём голые числа из ячейки c == 0 (обычно № или код), если справа есть ещё ячейки
-        bool is_first_col_index_candidate = (c == 0 && !cell_price_attr && role != TableColRole::kPrice &&
-                                             !detail::segment_has_explicit_currency(cells[c]));
-        if (is_first_col_index_candidate) {
-            std::string cleaned = detail::clean_service_fragment(cells[c]);
-            if (!cleaned.empty() && has_letters(cleaned)) {
-                base_service = cleaned;
-            }
-            continue;
-        }
-
-        // Пропускаем ячейку вида "руб." после числа (склеим ниже при необходимости)
         if (detail::is_currency_only_cell(cells[c])) {
             if (!out.empty() && out.back().raw_price.find(cells[c]) == std::string::npos) {
                 out.back().raw_price += " " + trim(cells[c]);
@@ -1067,12 +1198,10 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
 
         bool cell_has_curr = detail::segment_has_explicit_currency(cells[c]);
         bool allow_bare = (role == TableColRole::kPrice) || cell_price_attr ||
-                          (!has_explicit_price_col && !row_has_currency && c > 0 &&
-                           !base_service.empty() && out.empty());
+                          (!has_explicit_price_col && !row_has_currency && !base_service.empty());
         bool allow_dash = (role == TableColRole::kPrice) || cell_price_attr ||
-                          (!has_explicit_price_col && c > 0 && !base_service.empty() && out.empty());
+                          (!has_explicit_price_col && !base_service.empty());
 
-        // Если в строке уже есть цена с валютой, голые числа без валюты из соседних колонок игнорируем
         if (row_has_currency && !cell_has_curr && role != TableColRole::kPrice && !cell_price_attr) {
             allow_bare = false;
         }
@@ -1080,7 +1209,6 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
         auto cell_matches = detail::extract_from_segment(
             cells[c], true, cell_price_attr, allow_bare, allow_dash);
 
-        // В таблице без заголовков не пускаем голые числа без валюты в ячейке, если в строке уже есть валюта
         if (row_has_currency && !cell_has_curr && role != TableColRole::kPrice && !cell_price_attr) {
             cell_matches.erase(
                 std::remove_if(cell_matches.begin(), cell_matches.end(),
@@ -1110,32 +1238,24 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
                 }
                 continue;
             }
-
-            std::string cleaned = detail::clean_service_fragment(cells[c]);
-            if (!cleaned.empty()) {
-                if (base_service.empty() && out.empty()) {
-                    base_service = cleaned;
-                } else {
-                    pending_label = pending_label.empty() ? cleaned : (pending_label + " — " + cleaned);
-                }
-            }
             continue;
         }
 
         for (auto& m : cell_matches) {
             std::string full_service = base_service;
-            if (!pending_label.empty()) {
-                full_service = full_service.empty() ? pending_label : (full_service + " — " + pending_label);
-            }
-            if (!m.inline_service.empty()) {
+            if (!m.inline_service.empty() && m.inline_service != base_service) {
                 full_service = full_service.empty()
                     ? m.inline_service
                     : (full_service + " — " + m.inline_service);
             }
             m.inline_service = full_service;
-            m.raw_unit = extract_explicit_raw_unit(m.inline_service + " " + m.trailing_context);
-            m.raw_conditions = extract_explicit_raw_conditions(
-                m.inline_service + " " + m.trailing_context);
+            if (m.raw_unit.empty()) {
+                m.raw_unit = extract_explicit_raw_unit(m.inline_service + " " + m.trailing_context);
+            }
+            if (m.raw_conditions.empty()) {
+                m.raw_conditions = extract_explicit_raw_conditions(
+                    m.inline_service + " " + m.trailing_context);
+            }
             if (!row_extra_cond.empty()) {
                 m.raw_conditions = m.raw_conditions.empty()
                     ? row_extra_cond
@@ -1143,7 +1263,6 @@ inline std::vector<RawPriceMatch> extract_raw_prices_from_line(const HtmlLine& l
             }
             out.push_back(std::move(m));
         }
-        pending_label.clear();
     }
 
     return out;
