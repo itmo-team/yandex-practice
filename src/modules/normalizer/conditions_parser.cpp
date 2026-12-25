@@ -1,159 +1,152 @@
 #include "modules/normalizer/conditions_parser.h"
 
-#include "modules/normalizer/price_parser.h"
-
 #include <algorithm>
-#include <optional>
+#include <array>
 #include <regex>
-#include <string>
 #include <vector>
+
+#include "modules/normalizer/price_parser.h"
+#include "modules/normalizer/text.h"
 
 namespace prices {
     namespace {
 
-        std::string Lower(std::string text) {
-            for (std::size_t i = 0; i < text.size(); ++i) {
-                const auto byte = static_cast<unsigned char>(text[i]);
-                if (byte >= 'A' && byte <= 'Z') {
-                    text[i] = static_cast<char>(byte - 'A' + 'a');
-                } else if (byte == 0xD0 && i + 1 < text.size()) {
-                    const auto next = static_cast<unsigned char>(text[i + 1]);
-                    if (next == 0x81) {
-                        text[i] = static_cast<char>(0xD1);
-                        text[i + 1] = static_cast<char>(0x91);
-                    } else if (next >= 0x90 && next <= 0x9F) {
-                        text[i + 1] = static_cast<char>(next + 0x20);
-                    } else if (next >= 0xA0 && next <= 0xAF) {
-                        text[i] = static_cast<char>(0xD1);
-                        text[i + 1] = static_cast<char>(next - 0x20);
-                    }
-                }
-            }
-            const auto replace_all = [&text](std::string_view from, std::string_view to) {
-                std::size_t position = 0;
-                while ((position = text.find(from, position)) != std::string::npos) {
-                    text.replace(position, from.size(), to);
-                    position += to.size();
-                }
-            };
-            replace_all("\xC2\xA0", " ");
-            replace_all("\xE2\x80\xAF", " ");
-            replace_all("\xE2\x80\x93", "-");
-            replace_all("\xE2\x80\x94", "-");
-            return text;
-        }
+        // Each label represents a field in Conditions, regardless of the service category.
+        struct Field {
+                const char* label;
+                Condition Conditions::*member;
+        };
 
-        bool ContainsAny(const std::string& text, const std::vector<std::string>& terms) {
-            return std::any_of(terms.begin(), terms.end(), [&text](const auto& term) {
-                return text.find(term) != std::string::npos;
-            });
-        }
+        constexpr Field fields[] = {
+            {"материалы", &Conditions::parts},
+            {"выезд", &Conditions::visit},
+            {"диагностика", &Conditions::diagnostics},
+            {"демонтаж", &Conditions::dismantling},
+            {"минимальный заказ", &Conditions::min_order},
+            {"доплата", &Conditions::surcharge},
+        };
 
-        Condition ParseFlagCondition(const std::string& text, const std::vector<std::string>& subject_terms) {
-            Condition result;
-            std::size_t subject_position = std::string::npos;
-            for (const auto& subject : subject_terms) {
-                const auto position = text.find(subject);
-                if (position != std::string::npos && position < subject_position) subject_position = position;
-            }
-            if (subject_position == std::string::npos) return result;
-
-            const auto previous_delimiter = text.find_last_of(";,\n.", subject_position);
-            const auto begin = previous_delimiter == std::string::npos ? 0 : previous_delimiter + 1;
-            auto end = text.find_first_of(";,\n.", subject_position);
-            if (end == std::string::npos) end = std::min(text.size(), subject_position + 120);
-            const auto context = text.substr(begin, end - begin);
-            if (ContainsAny(context, {"не треб", "не предусмотр", "отсутствует", "не нужен"})) {
-                result.status = ConditionStatus::kNotApplicable;
-            } else if (ContainsAny(context, {"не включ", "не вход", "отдельно", "оплачивается", "платно"})) {
-                result.status = ConditionStatus::kPaidSeparately;
-            } else if (ContainsAny(context, {"включ", "входит", "бесплатн", "за счет клиники", "за счет компании"})) {
-                result.status = ConditionStatus::kIncluded;
+        std::vector<std::string> Clauses(std::string_view input) {
+            std::string text(input);
+            std::replace(text.begin(), text.end(), '\n', ';');
+            text = NormalizeText(text);
+            // Do not split the decimal part of an amount.
+            static const std::regex separator(R"(;|,(?![0-9])|\. (?![0-9]|₽|руб)| и )");
+            std::vector<std::string> result;
+            for (std::sregex_token_iterator it(text.begin(), text.end(), separator, -1), end; it != end; ++it) {
+                auto clause = NormalizeText(it->str());
+                if (!clause.empty()) result.push_back(std::move(clause));
             }
             return result;
         }
 
-        std::optional<Kopecks> FindAmountIn(const std::string& text) {
-            static const std::regex money_token(
-                R"(([0-9][0-9 ]*(?:[,.][0-9]{1,2})?(?:[ ]*тыс\.?)?[ ]*(?:₽|руб(?:\.|ля|лей|ль)?|р\.)))");
+        // Negation and payment status must survive even when two phrases have similar embeddings.
+        ConditionStatus ReadStatus(std::string& subject) {
+            static const std::regex predicate(
+                R"((^| )(не требуется|не нуж(?:ен|на|но|ны)|не оплачивается|не включ[^ ]*|не входит|включ[^ ]*|входит|бесплатн[^ ]*|отдельно|платн[^ ]*|оплачива[^ ]* отдельно)( |$))");
             std::smatch match;
-            if (!std::regex_search(text, match, money_token)) return std::nullopt;
-            return PriceParser::ParseMoneyAmount(match[1].str());
-        }
-
-        std::optional<Kopecks> FindAmountAfter(const std::string& text, const std::regex& phrase) {
-            std::smatch match;
-            if (!std::regex_search(text, match, phrase)) return std::nullopt;
-            const auto end = static_cast<std::size_t>(match.position() + match.length());
-            const auto remaining = text.substr(end, std::min<std::size_t>(text.size() - end, 100));
-            return FindAmountIn(remaining);
-        }
-
-        std::optional<Kopecks> FindAmountAfterSubject(
-            const std::string& text,
-            const std::vector<std::string>& subject_terms) {
-            std::size_t subject_position = std::string::npos;
-            std::size_t subject_length = 0;
-            for (const auto& subject : subject_terms) {
-                const auto position = text.find(subject);
-                if (position != std::string::npos && position < subject_position) {
-                    subject_position = position;
-                    subject_length = subject.size();
-                }
+            if (!std::regex_search(subject, match, predicate)) return ConditionStatus::kUnknown;
+            const auto term = match[2].str();
+            const auto before = NormalizeText(match.prefix().str());
+            subject = before.empty() ? NormalizeText(match.suffix().str()) : before;
+            if (subject.ends_with(" не") || (term.starts_with("бесплатн") && match.suffix().str().starts_with("при "))) {
+                subject.clear();
+                return ConditionStatus::kUnknown;
             }
-            if (subject_position == std::string::npos) return std::nullopt;
-            const auto begin = subject_position + subject_length;
-            auto end = text.find_first_of(";,\n.", begin);
-            if (end == std::string::npos) end = std::min(text.size(), begin + 100);
-            const auto remaining = text.substr(begin, end - begin);
-            return FindAmountIn(remaining);
+            if (term.starts_with("не треб") || term.starts_with("не нуж")) return ConditionStatus::kNotApplicable;
+            if (term.starts_with("включ") || term == "входит" || term.starts_with("бесплатн") || term == "не оплачивается") {
+                return ConditionStatus::kIncluded;
+            }
+            return ConditionStatus::kPaidSeparately;
         }
 
-        std::string Join(std::string_view first, std::string_view second, std::string_view third) {
-            std::string text;
-            text.reserve(first.size() + second.size() + third.size() + 2);
-            text.append(first);
-            text.push_back(' ');
-            text.append(second);
-            text.push_back(' ');
-            text.append(third);
-            return Lower(std::move(text));
+        Condition ReadCondition(const std::string& clause, std::string& subject) {
+            Condition condition;
+            subject = clause;
+            const auto number = subject.find_first_of("0123456789");
+            if (number != std::string::npos) {
+                // A separated dash here is punctuation. Preserve a sign attached to the amount.
+                const bool dash = std::string_view(clause).substr(0, number).ends_with(" - ");
+                auto amount = std::string_view(clause);
+                if (dash) amount.remove_prefix(number);
+                const auto price = PriceParser{}.Parse(amount);
+                if (price.type == PriceType::kExact) condition.amount_kopecks = price.lower_kopecks;
+                subject.erase(number);
+            }
+            subject.erase(subject.find_last_not_of(" :-.,") + 1);
+            condition.status = ReadStatus(subject);
+            if (condition.status == ConditionStatus::kUnknown && condition.amount_kopecks) {
+                condition.status = *condition.amount_kopecks == 0 ? ConditionStatus::kIncluded : ConditionStatus::kPaidSeparately;
+            }
+            return condition;
         }
 
     }  // namespace
+
+    ConditionsParser::ConditionsParser(const Classifier& model) {
+        std::vector<Classifier::TrainingExample> labels;
+        for (const auto& field : fields) {
+            const auto description = field.member == &Conditions::parts ? "материалы и детали" : field.label;
+            labels.push_back({field.label, description});
+        }
+        subjects_ = model.WithLabels(std::move(labels), 0.75, 0.05);
+    }
 
     Conditions ConditionsParser::Parse(
         std::string_view conditions,
         std::string_view operation,
         std::string_view price) const {
-        (void)operation;
-        (void)price;
-        const auto text = Lower(std::string(conditions));
         Conditions result;
-        const std::vector<std::string> parts_terms{"материал", "комплектующ", "расходник", "запчаст"};
-        const std::vector<std::string> visit_terms{"выезд", "вызов специалист", "прием специалист"};
-        const std::vector<std::string> diagnostics_terms{"диагност"};
-        const std::vector<std::string> dismantling_terms{"демонтаж", "разбор конструкц"};
-        result.parts = ParseFlagCondition(text, parts_terms);
-        result.parts.amount_kopecks = FindAmountAfterSubject(text, parts_terms);
-        result.visit = ParseFlagCondition(text, visit_terms);
-        result.visit.amount_kopecks = FindAmountAfterSubject(text, visit_terms);
-        result.diagnostics = ParseFlagCondition(text, diagnostics_terms);
-        result.diagnostics.amount_kopecks = FindAmountAfterSubject(text, diagnostics_terms);
-        result.dismantling = ParseFlagCondition(text, dismantling_terms);
-        result.dismantling.amount_kopecks = FindAmountAfterSubject(text, dismantling_terms);
+        std::array<bool, std::size(fields)> conflicts{};
+        const auto read = [&](const std::string& clause, bool explicit_condition) {
+            std::string subject;
+            auto current = ReadCondition(clause, subject);
+            if (subject.empty() || subject.starts_with("при ") || subject.starts_with("если ")) return;
+            if (subject.starts_with("без ")) {
+                subject.erase(0, std::string_view("без ").size());
+                current.status = ConditionStatus::kNotApplicable;
+            } else if (subject.starts_with("с ")) {
+                subject.erase(0, std::string_view("с ").size());
+                current.status = ConditionStatus::kIncluded;
+            }
+            if (current.status == ConditionStatus::kNotApplicable) current.amount_kopecks.reset();
+            if (!explicit_condition && current.status == ConditionStatus::kUnknown) return;
+            const auto label = subjects_ ? subjects_->Classify(subject) : subject;
 
-        static const std::regex min_order_phrase(R"(минимальн.{0,30}заказ)");
-        if (std::regex_search(text, min_order_phrase)) {
-            result.min_order.status = ConditionStatus::kApplies;
-            result.min_order.amount_kopecks = FindAmountAfter(text, min_order_phrase);
-        }
+            for (std::size_t i = 0; i < std::size(fields); ++i) {
+                const auto& field = fields[i];
+                if (label != field.label || conflicts[i]) continue;
+                if (field.member == &Conditions::min_order || field.member == &Conditions::surcharge) {
+                    if (current.status != ConditionStatus::kNotApplicable) current.status = ConditionStatus::kApplies;
+                }
+                if (current.status == ConditionStatus::kUnknown) return;
+                auto& saved = result.*field.member;
+                if ((saved.status != ConditionStatus::kUnknown && saved.status != current.status) ||
+                    (saved.amount_kopecks && current.amount_kopecks && saved.amount_kopecks != current.amount_kopecks)) {
+                    saved = {};
+                    conflicts[i] = true;
+                } else if (saved.status == ConditionStatus::kUnknown || current.amount_kopecks) {
+                    saved = current;
+                }
+                return;
+            }
+        };
 
-        static const std::regex surcharge_phrase(R"((доплат|надбавк|дополнительн))");
-        if (std::regex_search(text, surcharge_phrase)) {
-            result.surcharge.status = ConditionStatus::kApplies;
-            result.surcharge.amount_kopecks = FindAmountAfter(text, surcharge_phrase);
+        for (const auto& clause : Clauses(conditions)) read(clause, true);
+        // Only look at payment notes, never use the main operation's own price as a fee.
+        for (const auto& clause : Clauses(operation)) {
+            const auto qualifier = clause.rfind(" без ");
+            const auto included = clause.rfind(" с ");
+            if (qualifier != std::string::npos) {
+                read(clause.substr(qualifier + 1), false);
+            } else if (included != std::string::npos) {
+                read(clause.substr(included + 1), false);
+            } else if (clause.find_first_of("0123456789") == std::string::npos) {
+                read(clause, false);
+            }
         }
+        auto notes = Clauses(price);
+        for (std::size_t i = 1; i < notes.size(); ++i) read(notes[i], false);
         return result;
     }
 
@@ -162,19 +155,18 @@ namespace prices {
         std::string_view operation,
         std::string_view price,
         const Conditions& parsed_conditions) const {
-        const auto text = Join(conditions, operation, price);
-        if (ContainsAny(text, {"полный пакет", "полный курс лечения", "все услуги и материалы", "всё включено", "все включено"})) {
-            return "full_package";
+        const auto parts = parsed_conditions.parts.status;
+        static const std::regex package(R"((?:^|[ ,;])(?:полный (?:пакет|курс)|все включено)(?:[ ,;.]|$))");
+        for (const auto input : {conditions, operation, price}) {
+            const auto text = NormalizeText(input);
+            if (text.find("не полный") != std::string::npos || text.find("не все включено") != std::string::npos) continue;
+            if (std::regex_search(text, package)) {
+                if (parts == ConditionStatus::kPaidSeparately || parts == ConditionStatus::kNotApplicable) return "unknown";
+                return "full_package";
+            }
         }
-        if (parsed_conditions.parts.status == ConditionStatus::kIncluded ||
-            ContainsAny(text, {"с материал", "включая материал", "материалы в комплекте"})) {
-            return "with_materials";
-        }
-        if (parsed_conditions.parts.status == ConditionStatus::kPaidSeparately ||
-            ContainsAny(text, {"только услуга", "только работа", "без материал"})) {
-            return "service_only";
-        }
+        if (parts == ConditionStatus::kIncluded) return "with_materials";
+        if (parts == ConditionStatus::kPaidSeparately || parts == ConditionStatus::kNotApplicable) return "service_only";
         return "unknown";
     }
-
 }  // namespace prices

@@ -17,6 +17,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(llama_cpp)
 set_target_properties(llama PROPERTIES CXX_STANDARD 20)
+if(MSVC)
+    target_compile_options(llama PRIVATE /Zc:char8_t-)
+endif()
 
 add_library(price-normalizer STATIC
     normalizer.cpp

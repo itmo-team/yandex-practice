@@ -24,6 +24,8 @@ namespace prices {
 
             static std::string NormalizeUnit(std::string_view raw_unit);
 
+            Classifier::Ranking RankOperations(std::string_view operation) const;
+
             Offer Normalize(
                 const RawOffer& raw_offer,
                 RawOfferId raw_offer_id,

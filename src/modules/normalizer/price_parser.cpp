@@ -1,246 +1,163 @@
 #include "modules/normalizer/price_parser.h"
 
-#include <algorithm>
+#include <cctype>
 #include <charconv>
-#include <cmath>
-#include <cstdint>
-#include <limits>
 #include <regex>
 #include <string>
-#include <system_error>
+
+#include "modules/normalizer/text.h"
 
 namespace prices {
     namespace {
 
-        std::string NormalizeText(std::string text) {
-            const auto replace_all = [&text](const std::string& from, const std::string& to) {
-                std::size_t position = 0;
-                while ((position = text.find(from, position)) != std::string::npos) {
-                    text.replace(position, from.size(), to);
-                    position += to.size();
-                }
-            };
-            replace_all("\xC2\xA0", " ");  // no-break space
-            replace_all("\xE2\x80\xAF", " ");  // narrow no-break space
-            replace_all("\xE2\x80\x89", " ");  // thin space
-            replace_all("\xE2\x80\x93", "-");
-            replace_all("\xE2\x80\x94", "-");
-            replace_all("\xE2\x88\x92", "-");
+        // One amount captures the currency prefix, digits, multiplier and currency suffix.
+        const std::string kCurrency = R"((?:₽|руб(?:лей|ля|ль|\.)?|р\.?|rub|rur))";
+        const std::string kAmount =
+            "(?:(" + kCurrency +
+            ") ?)?"
+            R"(([0-9]{1,3}(?:\.[0-9]{3}){1,5}(?:,[0-9]{1,2})?|)"
+            R"([0-9]{1,3}(?:,[0-9]{3}){1,5}(?:\.[0-9]{1,2})?|)"
+            R"((?:[0-9]{1,3}(?: [0-9]{3}){1,5}|[0-9]{1,17})(?:[,.][0-9]{1,2})?))"
+            R"((?: ?(тысяч(?:а|и|у)?|тыс\.?|т\. ?р\.))?)"
+            "(?: ?(" +
+            kCurrency + "))?";
 
-            for (std::size_t i = 0; i < text.size(); ++i) {
-                const auto byte = static_cast<unsigned char>(text[i]);
-                if (byte >= 'A' && byte <= 'Z') {
-                    text[i] = static_cast<char>(byte - 'A' + 'a');
-                } else if (byte == 0xD0 && i + 1 < text.size()) {
-                    const auto next = static_cast<unsigned char>(text[i + 1]);
-                    if (next == 0x81) {
-                        text[i] = static_cast<char>(0xD1);
-                        text[i + 1] = static_cast<char>(0x91);
-                    } else if (next >= 0x90 && next <= 0x9F) {
-                        text[i + 1] = static_cast<char>(next + 0x20);
-                    } else if (next >= 0xA0 && next <= 0xAF) {
-                        text[i] = static_cast<char>(0xD1);
-                        text[i + 1] = static_cast<char>(next - 0x20);
+        struct Amount {
+                std::string digits;
+                bool thousands;
+                bool currency;
+
+                bool HasMarker() const {
+                    return currency || thousands;
+                }
+
+                std::optional<Kopecks> ToKopecks() const {
+                    // Appending decimal zeros before conversion lets from_chars check the full sum.
+                    std::string number = digits;
+                    const auto point = number.find_last_of(",.");
+                    std::size_t fraction = 0;
+                    if (point != std::string::npos && number.size() - point <= 3) {
+                        fraction = number.size() - point - 1;
                     }
+                    std::erase_if(number, [](char c) { return c == ' ' || c == ',' || c == '.'; });
+                    number.append((thousands ? 5 : 2) - fraction, '0');
+
+                    Kopecks value = 0;
+                    const auto result = std::from_chars(number.data(), number.data() + number.size(), value);
+                    if (result.ec != std::errc{}) return std::nullopt;
+                    return value;
                 }
-            }
-            return text;
-        }
-
-        std::string Trim(std::string value) {
-            const auto first = value.find_first_not_of(" \t\r\n");
-            if (first == std::string::npos) return {};
-            const auto last = value.find_last_not_of(" \t\r\n");
-            return value.substr(first, last - first + 1);
-        }
-
-        const std::string& AmountPattern() {
-            static const std::string pattern =
-                R"((?:[0-9]{1,3}(?: [0-9]{3})+|[0-9]+)(?:[,.][0-9]{1,2})?(?:[ ]*(?:тыс\.?|тысяч(?:а|и|у)?))?)";
-            return pattern;
-        }
-
-        const std::string& CurrencyPattern() {
-            static const std::string pattern = R"((?:₽|руб(?:\.|ля|лей|ль)?|р\.))";
-            return pattern;
-        }
-
-        std::string CapturedAmountPattern() {
-            return "(" + AmountPattern() + ")";
-        }
-
-        struct PricePatterns {
-            std::regex from_to;
-            std::regex range;
-            std::regex from;
-            std::regex to;
-            std::regex exact_with_currency;
-
-            PricePatterns() {
-                const auto amount = CapturedAmountPattern();
-                const auto money_suffix = std::string("(?:[ \\t]*") + CurrencyPattern() + ")?";
-                from_to = std::regex(
-                    std::string(R"(от[ \t]*)") + amount + money_suffix + R"([ \t]*до[ \t]*)" + amount + money_suffix);
-                range = std::regex(amount + money_suffix + R"([ \t]*-[ \t]*)" + amount + money_suffix);
-                from = std::regex(std::string(R"(от[ \t]*)") + amount + money_suffix);
-                to = std::regex(std::string(R"(до[ \t]*)") + amount + money_suffix);
-                exact_with_currency = std::regex(amount + "[ \\t]*" + CurrencyPattern());
-            }
         };
 
-        const PricePatterns& GetPricePatterns() {
-            static const PricePatterns patterns;
-            return patterns;
+        Amount ReadAmount(const std::smatch& match, std::size_t first) {
+            return {match[first + 1].str(), match[first + 2].matched, match[first].matched || match[first + 3].matched};
         }
 
-        std::optional<Kopecks> ParseAmountCore(std::string amount) {
-            amount = Trim(std::move(amount));
-            const auto lower = NormalizeText(amount);
-
-            std::size_t multiplier = 1;
-            const auto thousands = lower.find("тыс");
-            if (thousands != std::string::npos) {
-                multiplier = 1000;
-                amount = amount.substr(0, thousands);
-            } else {
-                const auto thousands_word = lower.find("тысяч");
-                if (thousands_word != std::string::npos) {
-                    multiplier = 1000;
-                    amount = amount.substr(0, thousands_word);
-                }
-            }
-
-            amount.erase(std::remove(amount.begin(), amount.end(), ' '), amount.end());
-            std::replace(amount.begin(), amount.end(), ',', '.');
-            const auto dot = amount.find('.');
-            std::string rubles_text = dot == std::string::npos ? amount : amount.substr(0, dot);
-            std::string kopecks_text = dot == std::string::npos ? "" : amount.substr(dot + 1);
-            if (rubles_text.empty()) return std::nullopt;
-            if (kopecks_text.size() == 1) kopecks_text.push_back('0');
-
-            std::int64_t rubles = 0;
-            std::int64_t kopecks = 0;
-            const auto [rubles_end, rubles_error] = std::from_chars(
-                rubles_text.data(), rubles_text.data() + rubles_text.size(), rubles);
-            if (rubles_error != std::errc{} || rubles_end != rubles_text.data() + rubles_text.size()) {
-                return std::nullopt;
-            }
-            if (!kopecks_text.empty()) {
-                const auto [kopecks_end, kopecks_error] = std::from_chars(
-                    kopecks_text.data(), kopecks_text.data() + kopecks_text.size(), kopecks);
-                if (kopecks_error != std::errc{} || kopecks_end != kopecks_text.data() + kopecks_text.size()) {
-                    return std::nullopt;
-                }
-            }
-
-            constexpr auto max = std::numeric_limits<Kopecks>::max();
-            if (rubles > (max - kopecks) / 100) return std::nullopt;
-            const auto base_kopecks = rubles * 100 + kopecks;
-            if (base_kopecks > max / static_cast<Kopecks>(multiplier)) return std::nullopt;
-            return base_kopecks * static_cast<Kopecks>(multiplier);
+        bool HasCondition(const std::string& text) {
+            static const std::regex condition(R"((?:^|[ (;,])(?:при|если|в случае) )");
+            return std::regex_search(text, condition);
         }
 
-        std::optional<Kopecks> ParseCapturedAmount(const std::smatch& match, std::size_t index) {
-            return PriceParser::ParseMoneyAmount(match[index].str());
-        }
+        ParsedPrice ParseExpression(const std::smatch& match, bool standalone) {
+            // Group 1 holds the bound ("от"/"до"), then four groups per amount.
+            auto first = ReadAmount(match, 2);
+            const auto second = ReadAmount(match, 6);
 
-        bool IsConditionalZero(const std::string& text, Kopecks value) {
-            return value == 0 &&
-                (text.find("при услов") != std::string::npos ||
-                 text.find("при заказ") != std::string::npos ||
-                 text.find("при покуп") != std::string::npos ||
-                 text.find("при лечен") != std::string::npos);
+            // Bare numbers are prices only in a standalone price field.
+            if (!standalone && !first.HasMarker() && !second.HasMarker()) return {};
+
+            // In "1,5–2 тыс. руб." the multiplier applies to both endpoints.
+            if (second.thousands && !first.HasMarker()) first.thousands = true;
+            const auto lower = first.ToKopecks();
+            if (!lower) return {};
+
+            if (!second.digits.empty()) {
+                const auto upper = second.ToKopecks();
+                if (!upper || *lower > *upper || match[1] == "до") return {};
+                return {PriceType::kRange, lower, upper};
+            }
+            if (match[1] == "от") return {PriceType::kFrom, lower, std::nullopt};
+            if (match[1] == "до") return {PriceType::kRange, std::nullopt, lower};
+            return {PriceType::kExact, lower, lower};
         }
 
     }  // namespace
 
     std::optional<Kopecks> PriceParser::ParseMoneyAmount(std::string_view text) {
-        auto normalized = NormalizeText(std::string(text));
-        static const std::regex full_amount(
-            std::string(R"(^[ \t]*)") + CapturedAmountPattern() + "[ \\t]*" + CurrencyPattern() +
-                R"([ \t]*$)");
-        static const std::regex amount_without_currency(
-            std::string(R"(^[ \t]*)") + CapturedAmountPattern() + R"([ \t]*$)");
+        static const std::regex amount(kAmount);
+        const auto normalized = NormalizeText(text);
         std::smatch match;
-        if (std::regex_match(normalized, match, full_amount) ||
-            std::regex_match(normalized, match, amount_without_currency)) {
-            return ParseAmountCore(match[1].str());
-        }
-        return std::nullopt;
+        if (!std::regex_match(normalized, match, amount)) return std::nullopt;
+        return ReadAmount(match, 1).ToKopecks();
     }
 
-    ParsedPrice PriceParser::Parse(std::string_view raw_text) const {
-        auto text = NormalizeText(std::string(raw_text));
-        if (Trim(text).empty()) return {};
+    ParsedPrice PriceParser::Parse(std::string_view raw_text, std::string_view conditions) const {
+        auto text = NormalizeText(raw_text);
+        if (text.empty()) return {};
 
-        if (text.find("договор") != std::string::npos ||
-            text.find("по запросу") != std::string::npos ||
-            text.find("уточняйте") != std::string::npos) {
-            return {PriceType::kNegotiated, std::nullopt, std::nullopt};
+        // A spaced dash after a price label is punctuation. Keep signs on amounts.
+        if (text.starts_with("стоимость - ") || text.starts_with("цена - ")) {
+            if (raw_text.find("−") != std::string_view::npos) return {};
+            text.erase(0, text.find(" - ") + 3);
         }
 
-        const auto& patterns = GetPricePatterns();
-        std::smatch match;
-        if (std::regex_search(text, match, patterns.from_to)) {
-            const auto first = ParseCapturedAmount(match, 1);
-            const auto second = ParseCapturedAmount(match, 2);
-            if (first && second) {
-                return {PriceType::kRange, std::min(*first, *second), std::max(*first, *second)};
+        // Only discard an explicitly marked old price, never a second unlabeled amount.
+        constexpr std::string_view instead = " вместо ";
+        if (text.starts_with("вместо ")) return {};
+        if (const auto split = text.find(instead); split != std::string::npos) {
+            const auto old_price = std::string_view(text).substr(split + instead.size());
+            if (!ParseMoneyAmount(old_price)) return {};
+            text.resize(split);
+        }
+
+        static const std::regex free_price(R"((?:^| )бесплатн(?:о|а|ый|ое|ая|ые)?(?: |$|[.,;]))");
+        std::smatch free_match;
+        const bool free = std::regex_search(text, free_match, free_price) && text.find("не бесплатн") == std::string::npos;
+
+        // A purchase threshold after "бесплатно при ..." is not the price of the service.
+        if (free && HasCondition(text) &&
+            (text.starts_with("при ") || text.find_first_of("0123456789") >= static_cast<std::size_t>(free_match.position()))) {
+            return {PriceType::kConditionalZero, 0, 0};
+        }
+
+        static const std::regex expression(
+            R"((?:^|[ (;:=/+-])(?:(от|до) ?)?)" + kAmount + "(?: ?(?:-|до) ?" + kAmount +
+            ")?"
+            R"((?=$|[ )/;:+*-]|[,.](?: |$)))");
+
+        ParsedPrice result;
+        for (std::sregex_iterator it(text.begin(), text.end(), expression), end; it != end; ++it) {
+            const auto& match = *it;
+            const auto before = std::string_view(text).substr(0, match.position());
+            const auto after = std::string_view(text).substr(match.position() + match.length());
+            if (before.ends_with('%') || before.ends_with("скидка") || after.starts_with(" %")) {
+                continue;
             }
-            return {};
-        }
 
-        if (std::regex_search(text, match, patterns.range)) {
-            if (match.position() > 0 && text[static_cast<std::size_t>(match.position() - 1)] == '-') return {};
-            const auto first = ParseCapturedAmount(match, 1);
-            const auto second = ParseCapturedAmount(match, 2);
-            if (first && second) {
-                return {PriceType::kRange, std::min(*first, *second), std::max(*first, *second)};
+            const bool standalone = before.empty() && (after.empty() || (text.starts_with("0 ") && HasCondition(text)));
+            const auto candidate = ParseExpression(match, standalone);
+            if (candidate.type == PriceType::kMissing) continue;
+            if (result.type != PriceType::kMissing) return {};
+            const char start = *match[0].first;
+            if (before.ends_with('-') || before.ends_with('+') || start == '-' || start == '+' ||
+                (!before.empty() && std::isdigit(static_cast<unsigned char>(before.back())))) {
+                return {};
             }
-            return {};
-        }
-
-        if (std::regex_search(text, match, patterns.from)) {
-            const auto lower = ParseCapturedAmount(match, 1);
-            if (lower) return {PriceType::kFrom, lower, std::nullopt};
-            return {};
-        }
-
-        if (std::regex_search(text, match, patterns.to)) {
-            const auto upper = ParseCapturedAmount(match, 1);
-            if (upper) return {PriceType::kRange, std::nullopt, upper};
-            return {};
-        }
-
-        // A money marker is required when a price appears inside a longer description.
-        if (std::regex_search(text, match, patterns.exact_with_currency)) {
-            auto prefix = static_cast<std::ptrdiff_t>(match.position());
-            while (prefix > 0 && (text[static_cast<std::size_t>(prefix - 1)] == ' ' ||
-                                  text[static_cast<std::size_t>(prefix - 1)] == '\t')) {
-                --prefix;
+            if (candidate.type == PriceType::kExact && candidate.lower_kopecks == 0 && HasCondition(text)) {
+                return {PriceType::kConditionalZero, 0, 0};
             }
-            if (prefix > 0 && text[static_cast<std::size_t>(prefix - 1)] == '-') return {};
-            const auto value = ParseCapturedAmount(match, 1);
-            if (value) {
-                const auto type = IsConditionalZero(text, *value) ? PriceType::kConditionalZero : PriceType::kExact;
-                return {type, value, value};
-            }
-            return {};
+            result = candidate;
         }
-
-        static const std::regex free_word(R"(бесплатн\w*)");
-        if (std::regex_search(text, free_word)) {
-            const bool conditional = text.find("при услов") != std::string::npos ||
-                text.find("при заказ") != std::string::npos ||
-                text.find("при покуп") != std::string::npos ||
-                text.find("при лечен") != std::string::npos;
+        if ((result.type == PriceType::kExact && result.lower_kopecks == 0) ||
+            (result.type == PriceType::kMissing && free)) {
+            const bool conditional = HasCondition(text) || HasCondition(NormalizeText(conditions));
             return {conditional ? PriceType::kConditionalZero : PriceType::kExact, 0, 0};
         }
+        if (result.type != PriceType::kMissing) return result;
 
-        // A bare number is accepted only when it is the complete input.
-        if (const auto value = ParseMoneyAmount(text)) {
-            const auto type = IsConditionalZero(text, *value) ? PriceType::kConditionalZero : PriceType::kExact;
-            return {type, value, value};
+        static const std::regex negotiated(R"((?:^| )(?:договорная|по договоренности|по запросу|по согласованию|уточняйте)(?: |$|[.,;]))");
+        if (std::regex_search(text, negotiated)) {
+            return {PriceType::kNegotiated, std::nullopt, std::nullopt};
         }
         return {};
     }

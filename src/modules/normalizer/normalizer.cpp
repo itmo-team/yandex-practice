@@ -1,62 +1,21 @@
 #include "modules/normalizer/normalizer.h"
 
-#include <cctype>
+#include <algorithm>
+#include <regex>
 #include <stdexcept>
-#include <string>
 #include <utility>
 
-#include "modules/normalizer/conditions_parser.h"
-#include "modules/normalizer/price_parser.h"
+#include "modules/normalizer/text.h"
 
 namespace prices {
     namespace {
 
-        std::string NormalizeUnitText(std::string text) {
-            for (std::size_t i = 0; i < text.size(); ++i) {
-                const auto byte = static_cast<unsigned char>(text[i]);
-                if (byte >= 'A' && byte <= 'Z') {
-                    text[i] = static_cast<char>(byte - 'A' + 'a');
-                } else if (byte == 0xD0 && i + 1 < text.size()) {
-                    const auto next = static_cast<unsigned char>(text[i + 1]);
-                    if (next == 0x81) {
-                        text[i] = static_cast<char>(0xD1);
-                        text[i + 1] = static_cast<char>(0x91);
-                    } else if (next >= 0x90 && next <= 0x9F) {
-                        text[i + 1] = static_cast<char>(next + 0x20);
-                    } else if (next >= 0xA0 && next <= 0xAF) {
-                        text[i] = static_cast<char>(0xD1);
-                        text[i + 1] = static_cast<char>(next - 0x20);
-                    }
-                }
+        // A second amount is only a fee if a payment condition accounts for it.
+        bool HasCharge(const Conditions& conditions, Kopecks amount) {
+            for (const auto& charge : {conditions.parts, conditions.visit, conditions.diagnostics, conditions.dismantling, conditions.min_order, conditions.surcharge}) {
+                if (charge.amount_kopecks == amount) return true;
             }
-            const auto replace_all = [&text](std::string_view from, std::string_view to) {
-                std::size_t position = 0;
-                while ((position = text.find(from, position)) != std::string::npos) {
-                    text.replace(position, from.size(), to);
-                    position += to.size();
-                }
-            };
-            replace_all("ё", "е");
-            replace_all("\xC2\xA0", " ");
-            replace_all(".", " ");
-            replace_all(",", " ");
-            replace_all("/", " ");
-            replace_all("-", " ");
-            replace_all("–", " ");
-            replace_all("—", " ");
-
-            std::string normalized;
-            bool pending_space = false;
-            for (const unsigned char byte : text) {
-                if (byte < 0x80 && std::isspace(byte)) {
-                    pending_space = !normalized.empty();
-                    continue;
-                }
-                if (pending_space) normalized.push_back(' ');
-                normalized.push_back(static_cast<char>(byte));
-                pending_space = false;
-            }
-            return normalized;
+            return false;
         }
 
     }  // namespace
@@ -64,43 +23,79 @@ namespace prices {
     Normalizer::Normalizer(
         const std::filesystem::path& operations_path,
         const std::filesystem::path& model_path)
-        : classifier_(std::make_shared<Classifier>(operations_path, model_path)) {}
+        : Normalizer(std::make_shared<Classifier>(operations_path, model_path)) {}
 
     Normalizer::Normalizer(std::shared_ptr<Classifier> classifier)
         : classifier_(std::move(classifier)) {
         if (!classifier_) throw std::invalid_argument("Normalizer requires a classifier");
+        conditions_parser_ = ConditionsParser(*classifier_);
     }
 
     std::string Normalizer::NormalizeUnit(std::string_view raw_unit) {
-        const auto unit = NormalizeUnitText(std::string(raw_unit));
-        if (unit.empty()) return "unknown";
+        auto unit = NormalizeText(raw_unit);
+        if (unit.starts_with("за ") || unit.starts_with("на ")) unit.erase(0, unit.find(' ') + 1);
+        if (unit.starts_with("/")) unit.erase(0, 1);
+        unit = NormalizeText(unit);
 
-        if (unit.find("обе челюст") != std::string::npos || unit.find("две челюст") != std::string::npos ||
-            unit.find("2 челюст") != std::string::npos) {
-            return "2 челюсти";
+        // Accept an abbreviation followed by matching expansions, such as "шт., штука".
+        const auto separator = unit.find("., ");
+        if (separator != std::string::npos) {
+            const auto abbreviation = unit.substr(0, separator);
+            auto rest = std::string_view(unit).substr(separator + 3);
+            while (!rest.empty()) {
+                if (!rest.starts_with(abbreviation)) return "unknown";
+                const auto comma = rest.find(", ");
+                if (comma == std::string_view::npos) break;
+                rest.remove_prefix(comma + 2);
+            }
+            unit = abbreviation;
         }
-        if (unit.find("одну челюст") != std::string::npos || unit.find("одна челюст") != std::string::npos ||
-            unit.find("за челюст") != std::string::npos || unit.find("1 челюст") != std::string::npos) {
-            return "1 челюсть";
+        while (unit.ends_with('.') || unit.ends_with(' ')) unit.pop_back();
+
+        // Normalize the quantity independently of what is being measured.
+        static const std::regex one(R"(^(?:один|одна|одну|одно) )");
+        static const std::regex two(R"(^(?:два|две|оба|обе) )");
+        unit = std::regex_replace(unit, one, "1 ");
+        unit = std::regex_replace(unit, two, "2 ");
+        static const std::regex quantity(R"(^([0-9]+(?:[.,][0-9]+)?)(?: *- *([0-9]+))? *([^ 0-9.,-].*)$)");
+        std::smatch match;
+        std::string count;
+        if (std::regex_match(unit, match, quantity)) {
+            count = match[1].str();
+            std::replace(count.begin(), count.end(), ',', '.');
+            if (match[2].matched) count += "-" + match[2].str();
+            unit = match[3].str();
         }
-        if (unit.find("один зуб") != std::string::npos || unit.find("1 зуб") != std::string::npos ||
-            unit.find("за зуб") != std::string::npos) {
-            return "1 зуб";
+        if (unit.find_first_not_of(" 0123456789.,-+/") == std::string::npos) return "unknown";
+        if (unit == "ч" || unit == "час" || unit == "часа" || unit == "часов") {
+            if (count.empty() || count == "1") return "час";
+            unit = "ч";
         }
-        if (unit.find("шт") != std::string::npos || unit.find("штук") != std::string::npos) {
-            return "шт";
-        }
-        if (unit.find("прием") != std::string::npos) return "прием";
-        if (unit == "час" || unit == "ч" || unit.find("за час") != std::string::npos) return "час";
-        return "unknown";
+        return count.empty() ? unit : count + " " + unit;
+    }
+
+    Classifier::Ranking Normalizer::RankOperations(std::string_view operation) const {
+        return classifier_->Rank(operation);
     }
 
     Offer Normalizer::Normalize(
         const RawOffer& raw_offer,
         RawOfferId raw_offer_id,
         const Source& source) {
-        const auto price = price_parser_.Parse(raw_offer.price);
+        auto price = price_parser_.Parse(raw_offer.price, raw_offer.conditions);
         const auto conditions = conditions_parser_.Parse(raw_offer.conditions, raw_offer.operation, raw_offer.price);
+
+        // Recover "1 000 ₽, <payment condition> 200 ₽" without adding the charge.
+        const std::string_view text = raw_offer.price;
+        const auto split = std::min(text.find(", "), text.find(';'));
+        if (price.type == PriceType::kMissing && split != std::string_view::npos) {
+            const auto note = text.substr(split + 1);
+            const auto extra = price_parser_.Parse(note);
+            if (extra.type == PriceType::kExact && extra.lower_kopecks &&
+                HasCharge(conditions_parser_.Parse(note), *extra.lower_kopecks)) {
+                price = price_parser_.Parse(text.substr(0, split), raw_offer.conditions);
+            }
+        }
 
         Offer offer;
         offer.key = {source.id, raw_offer.local_key};
