@@ -19,6 +19,7 @@ class DatasetSnapshotsTable : public Table {
 
         prices::SnapshotId Insert(const DatasetSnapshot& snapshot);
         std::optional<DatasetSnapshot> Get(prices::SnapshotId id) const;
+        std::optional<DatasetSnapshot> GetLatest() const;
         std::optional<prices::SnapshotId> GetPublishedId() const;
         void Publish(prices::SnapshotId id);
 };

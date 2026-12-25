@@ -30,6 +30,12 @@ std::optional<DatasetSnapshot> DatasetSnapshotsTable::Get(
     return snapshot;
 }
 
+std::optional<DatasetSnapshot> DatasetSnapshotsTable::GetLatest() const {
+    SqlQuery query(db_, "SELECT id FROM dataset_snapshots ORDER BY id DESC LIMIT 1");
+    if (!query.Next()) return std::nullopt;
+    return Get(query.Integer("id"));
+}
+
 std::optional<prices::SnapshotId> DatasetSnapshotsTable::GetPublishedId()
     const {
     SqlQuery query(
