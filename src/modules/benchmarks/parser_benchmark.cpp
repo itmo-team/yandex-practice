@@ -2,6 +2,7 @@
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -18,8 +19,9 @@ std::string ReadHtml(const std::filesystem::path& path) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::cerr << "Usage: parser-benchmark <directory> <all|batch_size>\n";
+    bool verify = argc == 4 && std::string(argv[3]) == "--verify";
+    if (argc != 3 && !verify) {
+        std::cerr << "Usage: parser-benchmark <directory> <all|batch_size> [--verify]\n";
         return 1;
     }
     std::vector<std::filesystem::path> files;
@@ -70,6 +72,14 @@ int main(int argc, char** argv) {
             source.id = files[first + i].filename().string();
             source.url = "file://" + files[first + i].generic_string();
             auto rows = parser.Parse(pages[i], source, first + i + 1);
+            if (verify) {
+                std::cout << std::quoted(source.id) << ' ' << rows.has_value() << ' ' << (rows ? rows->size() : 0) << '\n';
+                if (rows) {
+                    for (const auto& row : *rows) {
+                        std::cout << row.page_snapshot_id << ' ' << std::quoted(row.local_key) << ' ' << std::quoted(row.operation) << ' ' << std::quoted(row.price) << ' ' << std::quoted(row.unit) << ' ' << std::quoted(row.conditions) << '\n';
+                    }
+                }
+            }
             if (rows.has_value()) {
                 offers += rows->size();
             } else {
@@ -77,6 +87,9 @@ int main(int argc, char** argv) {
             }
         }
         first += count;
+    }
+    if (verify) {
+        return offers == 0 || !std::cout ? 1 : 0;
     }
     prices::BenchmarkResult result = benchmarks.GetResult();
     std::cout << "mode,pages,offers,failed_pages,seconds,peak_bytes\n";
