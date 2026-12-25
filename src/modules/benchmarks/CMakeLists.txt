@@ -7,11 +7,18 @@ endif()
 add_executable(parser-benchmark parser_benchmark.cpp)
 target_link_libraries(parser-benchmark PRIVATE price-benchmarks price-parser)
 
+add_executable(analytics-benchmark analytics_benchmark.cpp)
+target_link_libraries(analytics-benchmark PRIVATE price-benchmarks price-analytics)
+
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
     add_executable(benchmark-tests "${PROJECT_SOURCE_DIR}/tests/benchmarks_test.cpp")
     target_link_libraries(benchmark-tests PRIVATE price-benchmarks Threads::Threads)
     add_test(NAME benchmarks COMMAND benchmark-tests)
+
+    add_test(NAME analytics-benchmark-full COMMAND analytics-benchmark full 4 1)
+    add_test(NAME analytics-benchmark-partial COMMAND analytics-benchmark partial 4 1)
+    add_test(NAME analytics-benchmark-all-changed COMMAND analytics-benchmark partial 4 4)
 
     set(pages "${CMAKE_CURRENT_BINARY_DIR}/test-pages")
     file(WRITE "${pages}/1.html" "<html><body><h3>Ремонт насоса</h3><p>900 руб.</p></body></html>")
