@@ -8,7 +8,7 @@ add_executable(parser-benchmark parser_benchmark.cpp)
 target_link_libraries(parser-benchmark PRIVATE price-benchmarks price-parser)
 
 add_executable(analytics-benchmark analytics_benchmark.cpp)
-target_link_libraries(analytics-benchmark PRIVATE price-benchmarks price-analytics)
+target_link_libraries(analytics-benchmark PRIVATE price-benchmarks price-analytics price-comparison)
 
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
@@ -18,6 +18,8 @@ if(BUILD_TESTING)
 
     add_test(NAME analytics-benchmark-full COMMAND analytics-benchmark full 4 1)
     add_test(NAME analytics-benchmark-partial COMMAND analytics-benchmark partial 4 1)
+    add_test(NAME analytics-benchmark-unchanged COMMAND analytics-benchmark partial 4 0)
+    add_test(NAME analytics-benchmark-mixed COMMAND analytics-benchmark partial 8 5)
     add_test(NAME analytics-benchmark-all-changed COMMAND analytics-benchmark partial 4 4)
 
     set(pages "${CMAKE_CURRENT_BINARY_DIR}/test-pages")

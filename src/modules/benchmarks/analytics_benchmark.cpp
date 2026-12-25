@@ -1,10 +1,12 @@
 #include <charconv>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "modules/analytics/analytics.h"
 #include "modules/benchmarks/benchmarks.h"
+#include "modules/comparison/comparison.h"
 
 bool SameStats(const prices::GroupStats& a, const prices::GroupStats& b) {
     return a.snapshot_id == b.snapshot_id && a.group.city == b.group.city &&
@@ -18,7 +20,7 @@ bool SameStats(const prices::GroupStats& a, const prices::GroupStats& b) {
 bool ReadCount(const std::string& text, int& number) {
     const char* end = text.data() + text.size();
     auto parsed = std::from_chars(text.data(), end, number);
-    return parsed.ec == std::errc{} && parsed.ptr == end && number > 0;
+    return parsed.ec == std::errc{} && parsed.ptr == end && number >= 0;
 }
 
 int main(int argc, char** argv) {
@@ -30,8 +32,8 @@ int main(int argc, char** argv) {
     int group_count = 0;
     int changed_count = 0;
     if ((mode != "full" && mode != "partial") || !ReadCount(argv[2], group_count) ||
-        !ReadCount(argv[3], changed_count) || changed_count > group_count) {
-        std::cerr << "Expected full or partial and 0 < changed_groups <= groups\n";
+        !ReadCount(argv[3], changed_count) || group_count == 0 || changed_count > group_count) {
+        std::cerr << "Expected full or partial and 0 <= changed_groups <= groups\n";
         return 1;
     }
     constexpr int offers_per_group = 50;
@@ -51,44 +53,72 @@ int main(int argc, char** argv) {
         }
     }
     prices::Analytics analytics;
+    prices::Comparison comparison;
     auto stats = analytics.Calculate(1, offers, groups);
-    std::vector<prices::GroupKey> changed(groups.begin(), groups.begin() + changed_count);
+    std::vector<prices::PageResult> pages;
+    for (int j = 0; j < offers_per_group; ++j) {
+        pages.push_back({offers[j].key.source_id, prices::PageStatus::kProcessed});
+    }
+    auto current = offers;
+    std::size_t added_count = 0;
+    std::size_t removed_count = 0;
     for (int i = 0; i < changed_count; ++i) {
-        prices::Offer& offer = offers[static_cast<std::size_t>(i) * offers_per_group];
-        offer.lower_kopecks = 500000 + 100LL * i;
+        std::size_t index = static_cast<std::size_t>(group_count - 1 - i) * offers_per_group;
+        if (i % 4 == 0) {
+            current[index].lower_kopecks = 500000 + 100LL * i;
+        } else if (i % 4 == 1) {
+            current.erase(current.begin() + index);
+            ++removed_count;
+        } else if (i % 4 == 2) {
+            prices::Offer added = current[index];
+            added.key.local_key += "_extra";
+            current.push_back(added);
+            ++added_count;
+        } else {
+            current[index].group = groups.back();
+        }
     }
     prices::Benchmarks timer;
+    prices::SnapshotDiff diff;
     timer.Start();
     if (mode == "full") {
-        stats = analytics.Calculate(2, offers, groups);
+        stats = analytics.Calculate(2, current, groups);
     } else {
-        auto updated = analytics.Calculate(2, offers, changed);
-        if (updated.size() != changed.size() || stats.size() != groups.size()) {
-            std::cerr << "Unexpected group count\n";
-            return 1;
+        diff = comparison.Compare(2, 1, offers, current, pages);
+        auto updated = analytics.Calculate(2, current, diff.affected_groups);
+        std::unordered_map<std::string, std::size_t> positions;
+        for (std::size_t i = 0; i < stats.size(); ++i) {
+            stats[i].snapshot_id = 2;
+            positions.emplace(stats[i].group.operation, i);
         }
-        for (auto& row : stats) {
-            row.snapshot_id = 2;
-        }
-        for (std::size_t i = 0; i < updated.size(); ++i) {
-            stats[i] = updated[i];
+        for (const auto& row : updated) {
+            stats[positions.at(row.group.operation)] = row;
         }
     }
     auto result = timer.GetResult();
-    auto reference = analytics.Calculate(2, offers, groups);
+    if (mode == "full") {
+        diff = comparison.Compare(2, 1, offers, current, pages);
+    }
+    std::size_t expected = static_cast<std::size_t>(changed_count);
+    if (diff.added.size() != added_count || diff.removed.size() != removed_count ||
+        diff.changed.size() != expected - added_count - removed_count ||
+        diff.affected_groups.size() != expected) {
+        std::cerr << "Unexpected snapshot differences\n";
+        return 1;
+    }
+    auto reference = analytics.Calculate(2, current, groups);
     if (stats.size() != groups.size() || reference.size() != groups.size()) {
         std::cerr << "Missing groups\n";
         return 1;
     }
     for (std::size_t i = 0; i < stats.size(); ++i) {
-        if (!SameStats(stats[i], reference[i]) || stats[i].offer_count != offers_per_group ||
-            stats[i].company_count != offers_per_group / 2 || !stats[i].median_kopecks.has_value()) {
+        if (!SameStats(stats[i], reference[i])) {
             std::cerr << "Invalid statistics for group " << i << '\n';
             return 1;
         }
     }
     std::cout << "mode,groups,changed_groups,offers,seconds,peak_bytes\n";
-    std::cout << mode << ',' << groups.size() << ',' << changed.size() << ',' << offers.size() << ',' << result.elapsed_seconds << ',';
+    std::cout << mode << ',' << groups.size() << ',' << diff.affected_groups.size() << ',' << current.size() << ',' << result.elapsed_seconds << ',';
     if (result.peak_memory_bytes.has_value()) {
         std::cout << result.peak_memory_bytes.value();
     }

@@ -41,7 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description="Compare parser batches or synthetic analytics snapshots")
     parser.add_argument("directory", nargs="?", type=Path, help="Directory with saved .html pages")
     parser.add_argument("--groups", type=int, help="Run synthetic analytics with this many groups")
-    parser.add_argument("--changed", type=int, help="Number of changed groups")
+    parser.add_argument("--changed", type=int, help="Number of synthetic groups to modify before comparing snapshots")
     parser.add_argument("--binary", type=Path, help="Path to the benchmark executable")
     parser.add_argument("--output", type=Path, help="CSV output path")
     parser.add_argument("--runs", type=int, default=5)
@@ -59,8 +59,8 @@ def main():
         name = "parser-benchmark"
         output = args.output or Path("var/benchmarks.csv")
     else:
-        if not args.changed or not 1 <= args.changed <= args.groups:
-            parser.error("Expected 1 <= changed <= groups")
+        if args.groups < 1 or args.changed is None or not 0 <= args.changed <= args.groups:
+            parser.error("Expected groups > 0 and 0 <= changed <= groups")
         modes = ["full", "partial"]
         fields = ANALYTICS_FIELDS
         name = "analytics-benchmark"
