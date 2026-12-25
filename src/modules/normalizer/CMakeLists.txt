@@ -16,6 +16,7 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(llama_cpp)
+set_target_properties(llama PROPERTIES CXX_STANDARD 20)
 
 add_library(price-normalizer STATIC
     normalizer.cpp
