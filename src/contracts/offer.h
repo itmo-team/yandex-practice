@@ -20,27 +20,30 @@ namespace prices {
     };
 
     struct Condition {
-        ConditionStatus status{ConditionStatus::kUnknown};
-        std::optional<Kopecks> amount_kopecks;
+        public:
+            ConditionStatus status{ConditionStatus::kUnknown};
+            std::optional<Kopecks> amount_kopecks;
     };
 
     struct Conditions {
-        Condition parts;
-        Condition visit;
-        Condition diagnostics;
-        Condition dismantling;
-        Condition min_order;
-        Condition surcharge;
+        public:
+            Condition parts;
+            Condition visit;
+            Condition diagnostics;
+            Condition dismantling;
+            Condition min_order;
+            Condition surcharge;
     };
 
     struct Offer {
-        OfferKey key;
-        RawOfferId raw_offer_id{};
-        std::string company_group;
-        GroupKey group;
-        std::optional<Kopecks> lower_kopecks;
-        std::optional<Kopecks> upper_kopecks;
-        Conditions conditions;
+        public:
+            OfferKey key;
+            RawOfferId raw_offer_id{};
+            std::string company_group;
+            GroupKey group;
+            std::optional<Kopecks> lower_kopecks;
+            std::optional<Kopecks> upper_kopecks;
+            Conditions conditions;
     };
 
 }  // namespace prices

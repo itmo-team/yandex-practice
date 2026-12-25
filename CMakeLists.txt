@@ -1,25 +1,43 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 
 project(price-analyzer LANGUAGES CXX)
 
-add_executable(price-analyzer
-    src/main.cpp
-    src/core/config/config.cpp
-    src/core/db/database.cpp
-    src/core/logger/logger.cpp
-    src/core/orchestrator/orchestrator.cpp
-    src/core/storage/storage.cpp
-    src/modules/analytics/analytics.cpp
-    src/modules/downloader/downloader.cpp
-    src/modules/normalizer/normalizer.cpp
-    src/modules/parser/parser.cpp
-    src/modules/comparison/comparison.cpp
-)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-set_target_properties(price-analyzer PROPERTIES
-    OUTPUT_NAME price-analyzer
-    CXX_STANDARD 17
-    CXX_STANDARD_REQUIRED ON
-    CXX_EXTENSIONS OFF
+include(CTest)
+
+# Contracts
+add_subdirectory(src/contracts)
+
+# Core
+add_subdirectory(src/core/config)
+add_subdirectory(src/core/db)
+add_subdirectory(src/core/logger)
+add_subdirectory(src/core/storage)
+add_subdirectory(src/core/orchestrator)
+
+# Modules
+add_subdirectory(src/modules/analytics)
+add_subdirectory(src/modules/downloader)
+add_subdirectory(src/modules/normalizer)
+add_subdirectory(src/modules/parser)
+add_subdirectory(src/modules/comparison)
+
+# Executable
+add_executable(price-analyzer src/main.cpp)
+
+target_link_libraries(price-analyzer PRIVATE
+    price-contracts
+    price-config
+    price-db
+    price-logger
+    price-storage
+    price-orchestrator
+    price-analytics
+    price-downloader
+    price-normalizer
+    price-parser
+    price-comparison
 )
-target_include_directories(price-analyzer PRIVATE src)
