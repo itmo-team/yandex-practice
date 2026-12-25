@@ -82,10 +82,17 @@ SnapshotDiff Comparison::Compare(
     diff.previous_id = previous_id;
     diff.pages = pages;
 
-    std::unordered_set<SourceId> non_processed_sources;
+    // Белый список: удаление учитываем ТОЛЬКО для сайтов со статусом kProcessed
+    std::unordered_map<SourceId, PageStatus> final_status;
+    final_status.reserve(pages.size());
     for (const auto& page : pages) {
-        if (page.status != PageStatus::kProcessed) {
-            non_processed_sources.insert(page.source_id);
+        final_status[page.source_id] = page.status;
+    }
+
+    std::unordered_set<SourceId> processed_sources;
+    for (const auto& [source_id, status] : final_status) {
+        if (status == PageStatus::kProcessed) {
+            processed_sources.insert(source_id);
         }
     }
 
@@ -134,8 +141,8 @@ SnapshotDiff Comparison::Compare(
         if (curr_map.find(prev.key) != curr_map.end()) {
             continue;
         }
-        // Страницы со статусом kUnavailable / kFailed не считаем исчезнувшими
-        if (non_processed_sources.find(prev.key.source_id) != non_processed_sources.end()) {
+        // Если сайта нет в processed_sources (kUnavailable, kFailed или не участвовал в частичном обновлении) — не удаляем
+        if (processed_sources.find(prev.key.source_id) == processed_sources.end()) {
             continue;
         }
         diff.removed.push_back(prev.key);
