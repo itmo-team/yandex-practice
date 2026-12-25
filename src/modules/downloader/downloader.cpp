@@ -1,5 +1,7 @@
 #include "modules/downloader/downloader.h"
+
 #include <curl/curl.h>
+
 #include <chrono>
 #include <cstddef>
 #include <ctime>
@@ -63,6 +65,11 @@ prices::FetchResult prices::Downloader::Fetch(const Source& source) {
     if (http_status < 200 || http_status >= 300) {
         result.html.clear();
         result.error = "HTTP status " + std::to_string(http_status);
+        return result;
+    }
+    if (result.html.find_first_not_of(" \t\n\r\f\v") == std::string::npos) {
+        result.html.clear();
+        result.error = "Empty HTML response";
         return result;
     }
     result.status = FetchStatus::kFetched;
