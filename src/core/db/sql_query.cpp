@@ -2,7 +2,8 @@
 
 #include <stdexcept>
 
-SqlQuery::SqlQuery(sqlite3* db, const char* sql) : db_(db) {
+SqlQuery::SqlQuery(sqlite3* db, const char* sql)
+    : db_(db) {
     // SQLite разбирает SQL сейчас, а выполняет его при первом sqlite3_step.
     int result = sqlite3_prepare_v2(db_, sql, -1, &statement_, nullptr);
     CheckResult(result);

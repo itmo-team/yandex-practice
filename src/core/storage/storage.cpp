@@ -7,9 +7,6 @@
 Storage::Storage(std::filesystem::path root_dir)
     : root_dir_(root_dir) {}
 
-
-
-
 std::filesystem::path Storage::GetFilePath(std::string_view path) const {
     std::filesystem::path relative_path(path);
     if (relative_path.is_absolute() || !relative_path.has_filename()) {
@@ -50,9 +47,6 @@ void Storage::Save(std::string_view data, std::string_view path) const {
         throw std::runtime_error("Cannot finish writing " + file_path.string());
     }
 }
-
-
-
 
 std::string Storage::Get(std::string_view path) const {
     auto file_path = GetFilePath(path);
