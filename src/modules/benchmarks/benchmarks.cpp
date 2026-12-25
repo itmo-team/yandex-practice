@@ -1,6 +1,8 @@
-#include "modules/benchmarks/benchmarks.h"
 #ifdef _WIN32
 #include <windows.h>
+#endif
+#include "modules/benchmarks/benchmarks.h"
+#ifdef _WIN32
 #include <psapi.h>
 #else
 #include <sys/resource.h>

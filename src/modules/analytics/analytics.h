@@ -11,10 +11,10 @@ namespace prices {
 
     class Analytics {
         public:
-        std::vector<GroupStats> Calculate(
-            SnapshotId snapshot_id,
-            const std::vector<Offer>& offers,
-            const std::vector<GroupKey>& groups) const;
+            std::vector<GroupStats> Calculate(
+                SnapshotId snapshot_id,
+                const std::vector<Offer>& offers,
+                const std::vector<GroupKey>& groups) const;
     };
 
 }  // namespace prices

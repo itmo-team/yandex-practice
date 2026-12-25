@@ -1,0 +1,12 @@
+add_library(price-benchmarks STATIC benchmarks.cpp)
+target_link_libraries(price-benchmarks PUBLIC price-contracts)
+if(WIN32)
+    target_link_libraries(price-benchmarks PRIVATE Psapi)
+endif()
+
+if(BUILD_TESTING)
+    find_package(Threads REQUIRED)
+    add_executable(benchmark-tests "${PROJECT_SOURCE_DIR}/tests/benchmarks_test.cpp")
+    target_link_libraries(benchmark-tests PRIVATE price-benchmarks Threads::Threads)
+    add_test(NAME benchmarks COMMAND benchmark-tests)
+endif()

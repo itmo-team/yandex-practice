@@ -13,12 +13,13 @@ namespace prices {
     };
 
     struct FetchResult {
-        Source source;
-        FetchStatus status{FetchStatus::kUnavailable};
-        std::string attempted_at_utc;
-        std::optional<int> http_status;
-        std::string html;
-        std::string error;
+        public:
+            Source source;
+            FetchStatus status{FetchStatus::kUnavailable};
+            std::string attempted_at_utc;
+            std::optional<int> http_status;
+            std::string html;
+            std::string error;
     };
 
 }  // namespace prices
