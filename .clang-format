@@ -1,7 +1,8 @@
 BasedOnStyle: Google
 IndentWidth: 4
 NamespaceIndentation: All
-AccessModifierOffset: 0
+IndentAccessModifiers: true
+ColumnLimit: 0
 
 AlignAfterOpenBracket: AlwaysBreak
 AllowAllParametersOfDeclarationOnNextLine: false

@@ -15,18 +15,20 @@ namespace prices {
     };
 
     struct PageResult {
-        SourceId source_id;
-        PageStatus status{PageStatus::kFailed};
+        public:
+            SourceId source_id;
+            PageStatus status{PageStatus::kFailed};
     };
 
     struct SnapshotDiff {
-        SnapshotId snapshot_id{};
-        std::optional<SnapshotId> previous_id;
-        std::vector<PageResult> pages;
-        std::vector<OfferKey> added;
-        std::vector<OfferKey> changed;
-        std::vector<OfferKey> removed;
-        std::vector<GroupKey> affected_groups;
+        public:
+            SnapshotId snapshot_id{};
+            std::optional<SnapshotId> previous_id;
+            std::vector<PageResult> pages;
+            std::vector<OfferKey> added;
+            std::vector<OfferKey> changed;
+            std::vector<OfferKey> removed;
+            std::vector<GroupKey> affected_groups;
     };
 
 }  // namespace prices

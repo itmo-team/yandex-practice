@@ -2,3 +2,7 @@
 /cmake-build-*/
 
 /var/
+/logs/
+/data/pages/
+
+.DS_Store
