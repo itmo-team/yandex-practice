@@ -19,6 +19,9 @@ FetchContent_MakeAvailable(llama_cpp)
 
 add_library(price-normalizer STATIC
     normalizer.cpp
+    classifier.cpp
+    price_parser.cpp
+    conditions_parser.cpp
     embedding_model.cpp
 )
 target_link_libraries(price-normalizer
@@ -27,6 +30,15 @@ target_link_libraries(price-normalizer
 )
 
 if(BUILD_TESTING)
+    add_executable(normalizer-check normalizer_check.cpp)
+    target_link_libraries(normalizer-check PRIVATE price-normalizer)
+    foreach(test_group IN ITEMS prices units conditions composition classification normalize invalid)
+        add_test(
+            NAME normalizer-${test_group}
+            COMMAND normalizer-check ${test_group}
+        )
+    endforeach()
+
     add_executable(normalizer-embedding-check embedding_similarity_check.cpp)
     target_link_libraries(normalizer-embedding-check PRIVATE price-normalizer)
     add_test(

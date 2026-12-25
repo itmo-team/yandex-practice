@@ -31,7 +31,8 @@ void Storage::Save(std::string_view data, std::string_view path) const {
         std::filesystem::create_directories(file_path.parent_path());
     }
 
-    gzFile file = gzopen(file_path.c_str(), "wb");
+    const auto native_path = file_path.string();
+    gzFile file = gzopen(native_path.c_str(), "wb");
     if (!file) {
         throw std::runtime_error("Cannot open " + file_path.string());
     }
@@ -56,7 +57,8 @@ void Storage::Save(std::string_view data, std::string_view path) const {
 
 std::string Storage::Get(std::string_view path) const {
     auto file_path = GetFilePath(path);
-    gzFile file = gzopen(file_path.c_str(), "rb");
+    const auto native_path = file_path.string();
+    gzFile file = gzopen(native_path.c_str(), "rb");
     if (!file) {
         throw std::runtime_error("Cannot open " + file_path.string());
     }

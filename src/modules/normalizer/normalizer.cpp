@@ -1,19 +1,17 @@
 #include "modules/normalizer/normalizer.h"
 
-#include <algorithm>
-#include <charconv>
-#include <cstdint>
-#include <limits>
-#include <optional>
-#include <regex>
+#include <cctype>
+#include <stdexcept>
 #include <string>
-#include <string_view>
-#include <system_error>
+#include <utility>
+
+#include "modules/normalizer/conditions_parser.h"
+#include "modules/normalizer/price_parser.h"
 
 namespace prices {
     namespace {
 
-        std::string LowerRussian(std::string text) {
+        std::string NormalizeUnitText(std::string text) {
             for (std::size_t i = 0; i < text.size(); ++i) {
                 const auto byte = static_cast<unsigned char>(text[i]);
                 if (byte >= 'A' && byte <= 'Z') {
@@ -31,123 +29,92 @@ namespace prices {
                     }
                 }
             }
-            return text;
-        }
-
-        std::optional<Kopecks> ParseAmount(std::string amount) {
-            static const std::regex spaces(R"([ \t  ])");
-            amount = std::regex_replace(amount, spaces, "");
-            std::replace(amount.begin(), amount.end(), ',', '.');
-
-            const auto dot = amount.find('.');
-            std::string rubles_text = dot == std::string::npos ? amount : amount.substr(0, dot);
-            std::string kopecks_text = dot == std::string::npos ? "" : amount.substr(dot + 1);
-            if (rubles_text.empty()) rubles_text = "0";
-            if (kopecks_text.size() == 1) kopecks_text.push_back('0');
-
-            std::int64_t rubles = 0;
-            std::int64_t kopecks = 0;
-            const auto [rubles_end, rubles_error] = std::from_chars(
-                rubles_text.data(), rubles_text.data() + rubles_text.size(), rubles);
-            if (rubles_error != std::errc{} || rubles_end != rubles_text.data() + rubles_text.size()) {
-                return std::nullopt;
-            }
-            if (!kopecks_text.empty()) {
-                const auto [kopecks_end, kopecks_error] = std::from_chars(
-                    kopecks_text.data(), kopecks_text.data() + kopecks_text.size(), kopecks);
-                if (kopecks_error != std::errc{} ||
-                    kopecks_end != kopecks_text.data() + kopecks_text.size()) {
-                    return std::nullopt;
+            const auto replace_all = [&text](std::string_view from, std::string_view to) {
+                std::size_t position = 0;
+                while ((position = text.find(from, position)) != std::string::npos) {
+                    text.replace(position, from.size(), to);
+                    position += to.size();
                 }
-            }
+            };
+            replace_all("ё", "е");
+            replace_all("\xC2\xA0", " ");
+            replace_all(".", " ");
+            replace_all(",", " ");
+            replace_all("/", " ");
+            replace_all("-", " ");
+            replace_all("–", " ");
+            replace_all("—", " ");
 
-            constexpr auto max = std::numeric_limits<Kopecks>::max();
-            if (rubles > (max - kopecks) / 100) return std::nullopt;
-            return rubles * 100 + kopecks;
-        }
-
-        struct ParsedPrice {
-            PriceType type{PriceType::kMissing};
-            std::optional<Kopecks> lower;
-            std::optional<Kopecks> upper;
-        };
-
-        ParsedPrice ParsePrice(std::string_view raw_price) {
-            const auto text = LowerRussian(std::string(raw_price));
-            if (text.empty()) return {};
-            if (text.find("договор") != std::string::npos ||
-                text.find("по запросу") != std::string::npos ||
-                text.find("уточняйте") != std::string::npos) {
-                return {PriceType::kNegotiated, std::nullopt, std::nullopt};
-            }
-
-            constexpr auto amount = R"((?:[0-9]{1,3}(?:[ \t  ][0-9]{3})+|[0-9]+)(?:[,.][0-9]{1,2})?)";
-            static const std::regex from_to(
-                std::string("от[ \\t  ]*(") + amount + ")[ \\t  ]*до[ \\t  ]*(" + amount + ")");
-            static const std::regex range(
-                std::string("(") + amount + ")[ \\t  ]*(?:-|–|—)[ \\t  ]*(" + amount + ")");
-            static const std::regex from(std::string("от[ \\t  ]*(") + amount + ")");
-            static const std::regex to(std::string("до[ \\t  ]*(") + amount + ")");
-            static const std::regex exact(std::string("(") + amount + ")");
-
-            std::smatch match;
-            if (std::regex_search(text, match, from_to) || std::regex_search(text, match, range)) {
-                const auto first = ParseAmount(match[1].str());
-                const auto second = ParseAmount(match[2].str());
-                if (first && second) {
-                    return {PriceType::kRange, std::min(*first, *second), std::max(*first, *second)};
+            std::string normalized;
+            bool pending_space = false;
+            for (const unsigned char byte : text) {
+                if (byte < 0x80 && std::isspace(byte)) {
+                    pending_space = !normalized.empty();
+                    continue;
                 }
-                return {};
+                if (pending_space) normalized.push_back(' ');
+                normalized.push_back(static_cast<char>(byte));
+                pending_space = false;
             }
-            if (std::regex_search(text, match, from)) {
-                const auto lower = ParseAmount(match[1].str());
-                if (lower) return {PriceType::kFrom, lower, std::nullopt};
-                return {};
-            }
-            if (std::regex_search(text, match, to)) {
-                const auto upper = ParseAmount(match[1].str());
-                if (upper) return {PriceType::kRange, std::nullopt, upper};
-                return {};
-            }
-            if (text.find("бесплат") != std::string::npos) {
-                const bool conditional = text.find("при услов") != std::string::npos ||
-                    text.find("при заказ") != std::string::npos ||
-                    text.find("при покупке") != std::string::npos;
-                return {conditional ? PriceType::kConditionalZero : PriceType::kExact, 0, 0};
-            }
-            if (std::regex_search(text, match, exact)) {
-                const auto value = ParseAmount(match[1].str());
-                if (value) {
-                    const bool conditional_zero = *value == 0 &&
-                        (text.find("при услов") != std::string::npos ||
-                         text.find("при заказ") != std::string::npos);
-                    return {
-                        conditional_zero ? PriceType::kConditionalZero : PriceType::kExact,
-                        value,
-                        value,
-                    };
-                }
-            }
-            return {};
+            return normalized;
         }
 
     }  // namespace
 
+    Normalizer::Normalizer(
+        const std::filesystem::path& operations_path,
+        const std::filesystem::path& model_path)
+        : classifier_(std::make_shared<Classifier>(operations_path, model_path)) {}
+
+    Normalizer::Normalizer(std::shared_ptr<Classifier> classifier)
+        : classifier_(std::move(classifier)) {
+        if (!classifier_) throw std::invalid_argument("Normalizer requires a classifier");
+    }
+
+    std::string Normalizer::NormalizeUnit(std::string_view raw_unit) {
+        const auto unit = NormalizeUnitText(std::string(raw_unit));
+        if (unit.empty()) return "unknown";
+
+        if (unit.find("обе челюст") != std::string::npos || unit.find("две челюст") != std::string::npos ||
+            unit.find("2 челюст") != std::string::npos) {
+            return "2 челюсти";
+        }
+        if (unit.find("одну челюст") != std::string::npos || unit.find("одна челюст") != std::string::npos ||
+            unit.find("за челюст") != std::string::npos || unit.find("1 челюст") != std::string::npos) {
+            return "1 челюсть";
+        }
+        if (unit.find("один зуб") != std::string::npos || unit.find("1 зуб") != std::string::npos ||
+            unit.find("за зуб") != std::string::npos) {
+            return "1 зуб";
+        }
+        if (unit.find("шт") != std::string::npos || unit.find("штук") != std::string::npos) {
+            return "шт";
+        }
+        if (unit.find("прием") != std::string::npos) return "прием";
+        if (unit == "час" || unit == "ч" || unit.find("за час") != std::string::npos) return "час";
+        return "unknown";
+    }
+
     Offer Normalizer::Normalize(
         const RawOffer& raw_offer,
         RawOfferId raw_offer_id,
-        const Source& source) const {
-        const auto price = ParsePrice(raw_offer.price);
+        const Source& source) {
+        const auto price = price_parser_.Parse(raw_offer.price);
+        const auto conditions = conditions_parser_.Parse(raw_offer.conditions, raw_offer.operation, raw_offer.price);
+
         Offer offer;
         offer.key = {source.id, raw_offer.local_key};
         offer.raw_offer_id = raw_offer_id;
         offer.company_group = source.company_group;
         offer.group.city = source.city;
-        offer.group.operation = raw_offer.operation;
-        offer.group.unit = raw_offer.unit.empty() ? "unknown" : raw_offer.unit;
+        offer.group.operation = classifier_->Classify(raw_offer.operation);
+        offer.group.unit = NormalizeUnit(raw_offer.unit);
         offer.group.price_type = price.type;
-        offer.lower_kopecks = price.lower;
-        offer.upper_kopecks = price.upper;
+        offer.group.composition = conditions_parser_.ParseComposition(
+            raw_offer.conditions, raw_offer.operation, raw_offer.price, conditions);
+        offer.lower_kopecks = price.lower_kopecks;
+        offer.upper_kopecks = price.upper_kopecks;
+        offer.conditions = conditions;
         return offer;
     }
 
