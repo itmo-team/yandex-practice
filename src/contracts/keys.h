@@ -1,5 +1,6 @@
 #pragma once
 
+#include <compare>
 #include <string>
 
 #include "contracts/ids.h"
@@ -28,6 +29,8 @@ namespace prices {
             std::string unit{"unknown"};
             PriceType price_type{PriceType::kMissing};
             std::string composition{"unknown"};
+
+            auto operator<=>(const GroupKey&) const = default;
     };
 
 }  // namespace prices
