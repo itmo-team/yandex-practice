@@ -12,7 +12,8 @@ namespace prices {
             Offer Normalize(
                 const RawOffer& raw_offer,
                 RawOfferId raw_offer_id,
-                const Source& source) const;
+                const Source& source
+            ) const;
     };
 
 }  // namespace prices
