@@ -21,4 +21,6 @@ class PageSnapshotsTable : public Table {
 
         prices::PageSnapshotId Insert(const PageSnapshot& page);
         std::optional<PageSnapshot> Get(prices::PageSnapshotId id) const;
+        std::optional<PageSnapshot> GetForSource(
+            prices::SnapshotId snapshot_id, const prices::SourceId& source_id) const;
 };
