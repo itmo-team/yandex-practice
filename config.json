@@ -1,6 +1,6 @@
 {
     "sources_path": "data/sources.csv",
-    "operations_path": "data/operations.txt",
+    "operations_path": "data/operations.json",
     "model_path": "models/embedding.gguf",
     "database_path": "var/prices.db",
     "storage_path": "var/pages",
