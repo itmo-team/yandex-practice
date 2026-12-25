@@ -25,6 +25,7 @@ add_subdirectory(src/modules/downloader)
 add_subdirectory(src/modules/normalizer)
 add_subdirectory(src/modules/parser)
 add_subdirectory(src/modules/comparison)
+add_subdirectory(src/modules/dashboard)
 
 # Executable
 add_executable(price-analyzer src/main.cpp)
@@ -42,4 +43,5 @@ target_link_libraries(price-analyzer PRIVATE
     price-normalizer
     price-parser
     price-comparison
+    price-dashboard
 )
