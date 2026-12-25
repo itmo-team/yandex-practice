@@ -20,6 +20,7 @@ add_subdirectory(src/core/orchestrator)
 
 # Modules
 add_subdirectory(src/modules/analytics)
+add_subdirectory(src/modules/benchmarks)
 add_subdirectory(src/modules/downloader)
 add_subdirectory(src/modules/normalizer)
 add_subdirectory(src/modules/parser)
@@ -36,6 +37,7 @@ target_link_libraries(price-analyzer PRIVATE
     price-storage
     price-orchestrator
     price-analytics
+    price-benchmarks
     price-downloader
     price-normalizer
     price-parser
