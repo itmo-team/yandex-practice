@@ -2,7 +2,9 @@
 
 #include <sqlite3.h>
 
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 
 #include "core/db/tables/dataset_snapshots/dataset_snapshots.h"
 #include "core/db/tables/group_stats/group_stats.h"
@@ -24,6 +26,9 @@ class Database {
 
         Database(const Database&) = delete;
         Database& operator=(const Database&) = delete;
+
+        std::int64_t DataVersion() const;
+        void Transaction(const std::function<void()>& action);
 
         PageSnapshotsTable page_snapshots{db_};
         RawOffersTable row_offers{db_};

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "core/db/schema.h"
+#include "core/db/sql_query.h"
 
 sqlite3* Database::Open(const std::filesystem::path& path) {
     if (path.has_parent_path()) {
@@ -28,4 +29,21 @@ sqlite3* Database::Open(const std::filesystem::path& path) {
 
 Database::~Database() {
     sqlite3_close_v2(db_);
+}
+
+std::int64_t Database::DataVersion() const {
+    SqlQuery query(db_, "PRAGMA data_version");
+    query.Next();
+    return query.Integer("data_version");
+}
+
+void Database::Transaction(const std::function<void()>& action) {
+    SqlQuery(db_, "BEGIN IMMEDIATE").Execute();
+    try {
+        action();
+        SqlQuery(db_, "COMMIT").Execute();
+    } catch (...) {
+        sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
 }
