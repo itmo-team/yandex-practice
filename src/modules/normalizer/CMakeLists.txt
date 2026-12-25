@@ -1,2 +1,37 @@
-add_library(price-normalizer STATIC normalizer.cpp)
-target_link_libraries(price-normalizer PUBLIC price-contracts)
+include(FetchContent)
+
+set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_APP OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_IS_DEV OFF CACHE BOOL "" FORCE)
+set(LLAMA_OPENSSL OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(
+    llama_cpp
+    GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
+    GIT_TAG v1.1.1
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(llama_cpp)
+
+add_library(price-normalizer STATIC
+    normalizer.cpp
+    embedding_model.cpp
+)
+target_link_libraries(price-normalizer
+    PUBLIC price-contracts
+    PRIVATE llama
+)
+
+if(BUILD_TESTING)
+    add_executable(normalizer-embedding-check embedding_similarity_check.cpp)
+    target_link_libraries(normalizer-embedding-check PRIVATE price-normalizer)
+    add_test(
+        NAME normalizer-embedding-similarity
+        COMMAND normalizer-embedding-check "${PROJECT_SOURCE_DIR}/models/embedding.gguf"
+    )
+    set_tests_properties(normalizer-embedding-similarity PROPERTIES SKIP_RETURN_CODE 77)
+endif()
