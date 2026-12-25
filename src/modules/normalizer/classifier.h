@@ -13,20 +13,27 @@ namespace prices {
         public:
             using Embedder = std::function<std::vector<float>(std::string_view)>;
 
-            // These initial thresholds should be tuned against labeled parser output.
-            // Production constructor: loads the operation reference file and GGUF once.
+            struct TrainingExample {
+                std::string category;
+                std::string text;
+            };
+
+            // JSON format: an array of {"name": category, "examples": [phrases]} objects.
+            // min_score and min_margin apply to Ridge scores; ridge_alpha controls L2 regularization.
             Classifier(
-                const std::filesystem::path& operations_path,
+                const std::filesystem::path& examples_path,
                 const std::filesystem::path& model_path,
-                double min_similarity = 0.55,
-                double min_margin = 0.05);
+                double min_score = 0.20,
+                double min_margin = 0.05,
+                double ridge_alpha = 1.0);
 
             // Allows deterministic classifier tests without a GGUF model.
             Classifier(
-                std::vector<std::string> reference_operations,
+                std::vector<TrainingExample> training_examples,
                 Embedder embedder,
-                double min_similarity = 0.55,
-                double min_margin = 0.05);
+                double min_score = 0.20,
+                double min_margin = 0.05,
+                double ridge_alpha = 1.0);
 
             ~Classifier();
             Classifier(const Classifier&) = delete;

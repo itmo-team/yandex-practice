@@ -27,7 +27,7 @@ add_library(price-normalizer STATIC
 )
 target_link_libraries(price-normalizer
     PUBLIC price-contracts
-    PRIVATE llama
+    PRIVATE llama nlohmann_json::nlohmann_json
 )
 
 if(BUILD_TESTING)
@@ -40,11 +40,13 @@ if(BUILD_TESTING)
         )
     endforeach()
 
-    add_executable(normalizer-embedding-check embedding_similarity_check.cpp)
-    target_link_libraries(normalizer-embedding-check PRIVATE price-normalizer)
+    add_executable(normalizer-classifier-check classifier_model_check.cpp)
+    target_link_libraries(normalizer-classifier-check PRIVATE price-normalizer)
     add_test(
-        NAME normalizer-embedding-similarity
-        COMMAND normalizer-embedding-check "${PROJECT_SOURCE_DIR}/models/embedding.gguf"
+        NAME normalizer-classifier-model
+        COMMAND normalizer-classifier-check
+            "${PROJECT_SOURCE_DIR}/models/embedding.gguf"
+            "${PROJECT_SOURCE_DIR}/data/operations.json"
     )
-    set_tests_properties(normalizer-embedding-similarity PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(normalizer-classifier-model PROPERTIES SKIP_RETURN_CODE 77)
 endif()

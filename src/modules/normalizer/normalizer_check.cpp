@@ -28,22 +28,35 @@ namespace {
 
     Classifier::Embedder TestEmbedder() {
         return [](std::string_view text) {
+            if (text.find("metal") != std::string_view::npos) return std::vector<float>{1.0f, 0.0f, 0.0f};
+            if (text.find("ceramic") != std::string_view::npos) return std::vector<float>{0.0f, 1.0f, 0.0f};
+            if (text.find("ambiguous") != std::string_view::npos) {
+                return std::vector<float>{0.7071067f, 0.7071067f, 0.0f};
+            }
             if (text == "Установка металлических брекетов" ||
-                text == "Установка брекетов из металла") return std::vector<float>{1.0f, 0.0f};
-            if (text == "Снятие брекет-системы") return std::vector<float>{0.0f, 1.0f};
-            if (text == "Неизвестная услуга") return std::vector<float>{0.7071067f, 0.7071067f};
-            return std::vector<float>{0.0f, 0.0f};
+                text == "Установка брекетов из металла") return std::vector<float>{1.0f, 0.0f, 0.0f};
+            if (text == "Снятие брекет-системы" || text == "Снять брекеты") {
+                return std::vector<float>{0.0f, 1.0f, 0.0f};
+            }
+            if (text == "Лечение кариеса" || text == "Отбеливание зубов") {
+                return std::vector<float>{0.0f, 0.0f, 1.0f};
+            }
+            return std::vector<float>{0.0f, 0.0f, 1.0f};
         };
     }
 
     std::shared_ptr<Classifier> TestClassifier() {
         return std::make_shared<Classifier>(
-            std::vector<std::string>{
-                "Установка металлических брекетов",
-                "Снятие брекет-системы",
+            std::vector<Classifier::TrainingExample>{
+                {"Установка металлических брекетов", "Установка металлических брекетов"},
+                {"Установка металлических брекетов", "Установка брекетов из металла"},
+                {"Снятие брекет-системы", "Снятие брекет-системы"},
+                {"Снятие брекет-системы", "Снять брекеты"},
+                {"unknown", "Лечение кариеса"},
+                {"unknown", "Отбеливание зубов"},
             },
             TestEmbedder(),
-            0.75,
+            0.20,
             0.08);
     }
 
@@ -110,28 +123,28 @@ namespace {
     void TestClassification() {
         int embedding_calls = 0;
         Classifier classifier(
-            {"Установка металлических брекетов", " Снятие брекет-системы ",
-             "Установка металлических брекетов", "   "},
+            std::vector<Classifier::TrainingExample>{
+                {"metal", "metal reference"},
+                {"metal", "metal alias"},
+                {"ceramic", "ceramic reference"},
+                {"ceramic", "ceramic alias"},
+                {"unknown", "unknown reference"},
+                {"unknown", "unknown alias"},
+            },
             [&embedding_calls](std::string_view text) {
                 ++embedding_calls;
                 return TestEmbedder()(text);
             },
-            0.75,
-            0.08);
-        Require(embedding_calls == 2, "reference embeddings should be computed once per unique operation");
-        Require(classifier.Classify(" установка металлических брекетов! ") ==
-                    "Установка металлических брекетов",
-                "exact classification failed");
-        Require(embedding_calls == 2, "exact classification should not call the embedder");
-        Require(classifier.Classify("Установка брекетов из металла") ==
-                    "Установка металлических брекетов",
-                "nearest operation classification failed");
-        Require(embedding_calls == 3, "fuzzy classification should embed once");
-        Require(classifier.Classify("Установка брекетов из металла") ==
-                    "Установка металлических брекетов",
+            0.20,
+            0.10);
+        Require(embedding_calls == 6, "every training example should be embedded once");
+        Require(classifier.Classify("metal query") == "metal", "Ridge classification failed");
+        Require(embedding_calls == 7, "query should be embedded by the model");
+        Require(classifier.Classify("metal query") == "metal",
                 "classification cache result failed");
-        Require(embedding_calls == 3, "repeated classification should use its cache");
-        Require(classifier.Classify("Неизвестная услуга") == "unknown", "ambiguous service must be unknown");
+        Require(embedding_calls == 7, "repeated classification should use its cache");
+        Require(classifier.Classify("ambiguous overlap") == "unknown", "ambiguous service must be unknown");
+        Require(classifier.Classify("unrelated query") == "unknown", "unknown class should win for other services");
     }
 
     void TestNormalize() {

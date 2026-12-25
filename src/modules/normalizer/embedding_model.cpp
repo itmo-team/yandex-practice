@@ -66,8 +66,8 @@ namespace prices {
             context_params.n_ubatch = 512;
             context_params.n_seq_max = 1;
             context_params.embeddings = true;
-            context_params.pooling_type = LLAMA_POOLING_TYPE_MEAN;
-            context_params.attention_type = LLAMA_ATTENTION_TYPE_NON_CAUSAL;
+            context_params.pooling_type = LLAMA_POOLING_TYPE_LAST;
+            context_params.attention_type = LLAMA_ATTENTION_TYPE_CAUSAL;
             context = llama_init_from_model(model, context_params);
             if (context == nullptr) {
                 llama_model_free(model);

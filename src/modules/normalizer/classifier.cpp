@@ -2,20 +2,22 @@
 
 #include "modules/normalizer/embedding_model.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cctype>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 namespace prices {
     namespace {
 
-        std::string NormalizeOperation(std::string text) {
+        std::string NormalizeText(std::string text) {
             for (std::size_t i = 0; i < text.size(); ++i) {
                 const auto byte = static_cast<unsigned char>(text[i]);
                 if (byte >= 'A' && byte <= 'Z') {
@@ -59,128 +61,222 @@ namespace prices {
             return normalized;
         }
 
-        std::vector<std::string> ReadOperations(const std::filesystem::path& path) {
+        std::string Trim(std::string value) {
+            const auto first = value.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos) return {};
+            const auto last = value.find_last_not_of(" \t\r\n");
+            return value.substr(first, last - first + 1);
+        }
+
+        std::vector<Classifier::TrainingExample> ReadTrainingExamples(const std::filesystem::path& path) {
             std::ifstream input(path);
-            if (!input) throw std::runtime_error("Cannot open operations file: " + path.string());
+            if (!input) throw std::runtime_error("Cannot open operation examples file: " + path.string());
 
-            std::vector<std::string> result;
-            std::string line;
-            while (std::getline(input, line)) result.push_back(std::move(line));
-            return result;
+            std::vector<Classifier::TrainingExample> examples;
+            const auto data = nlohmann::json::parse(input);
+            if (!data.is_array()) {
+                throw std::runtime_error("Operation examples JSON must contain an array of categories");
+            }
+            for (const auto& category : data) {
+                if (!category.is_object() || !category.contains("name") ||
+                    !category.at("name").is_string() || !category.contains("examples") ||
+                    !category.at("examples").is_array()) {
+                    throw std::runtime_error("Each operation category must have a name and examples array");
+                }
+                const auto name = category.at("name").get<std::string>();
+                for (const auto& example : category.at("examples")) {
+                    if (!example.is_string()) {
+                        throw std::runtime_error("Operation examples must be strings");
+                    }
+                    examples.push_back({name, example.get<std::string>()});
+                }
+            }
+            return examples;
         }
 
-        double CosineSimilarity(const std::vector<float>& left, const std::vector<float>& right) {
-            if (left.empty() || left.size() != right.size()) {
-                throw std::invalid_argument("Embedding vectors must have the same nonzero size");
+        std::vector<float> NormalizeEmbedding(std::vector<float> embedding) {
+            double squared_norm = 0.0;
+            for (const auto value : embedding) {
+                if (!std::isfinite(value)) throw std::runtime_error("Embedding contains a non-finite value");
+                squared_norm += static_cast<double>(value) * value;
             }
-            double dot = 0.0;
-            double left_norm = 0.0;
-            double right_norm = 0.0;
-            for (std::size_t i = 0; i < left.size(); ++i) {
-                dot += static_cast<double>(left[i]) * right[i];
-                left_norm += static_cast<double>(left[i]) * left[i];
-                right_norm += static_cast<double>(right[i]) * right[i];
+            if (embedding.empty() || squared_norm <= 0.0) {
+                throw std::runtime_error("Embedding must have a nonzero size and norm");
             }
-            if (left_norm == 0.0 || right_norm == 0.0) return -1.0;
-            return dot / std::sqrt(left_norm * right_norm);
+            const auto norm = std::sqrt(squared_norm);
+            for (auto& value : embedding) value = static_cast<float>(value / norm);
+            return embedding;
         }
 
-        void ValidateThresholds(double min_similarity, double min_margin) {
-            if (!std::isfinite(min_similarity) || min_similarity < -1.0 || min_similarity > 1.0 ||
-                !std::isfinite(min_margin) || min_margin < 0.0 || min_margin > 2.0) {
-                throw std::invalid_argument("Classifier similarity thresholds are out of range");
+        void ValidateThresholds(double min_score, double min_margin, double ridge_alpha) {
+            if (!std::isfinite(min_score) || !std::isfinite(min_margin) || min_margin < 0.0 ||
+                !std::isfinite(ridge_alpha) || ridge_alpha <= 0.0) {
+                throw std::invalid_argument("Invalid Ridge classifier thresholds or regularization");
             }
         }
 
     }  // namespace
 
     struct Classifier::Impl {
-        struct Reference {
-            std::string name;
-            std::string normalized_name;
+        struct TrainingRow {
+            std::size_t category_index{};
             std::vector<float> embedding;
         };
 
         std::unique_ptr<EmbeddingModel> model;
         Embedder embedder;
-        std::vector<Reference> references;
+        std::vector<std::string> categories;
+        std::vector<std::vector<double>> weights;
         std::unordered_map<std::string, std::string> classification_cache;
-        double min_similarity;
+        double min_score;
         double min_margin;
+        double ridge_alpha;
         std::mutex mutex;
 
         Impl(
-            std::vector<std::string> names,
+            std::vector<TrainingExample> examples,
             Embedder embedding_function,
-            double similarity_threshold,
-            double margin_threshold)
+            double minimum_score,
+            double margin_threshold,
+            double alpha)
             : embedder(std::move(embedding_function)),
-              min_similarity(similarity_threshold),
-              min_margin(margin_threshold) {
-            ValidateThresholds(min_similarity, min_margin);
-            if (!embedder) throw std::invalid_argument("Classifier embedder must be set");
-
-            std::unordered_set<std::string> seen;
-            for (auto& name : names) {
-                auto first = name.find_first_not_of(" \t\r\n");
-                if (first == std::string::npos) continue;
-                auto last = name.find_last_not_of(" \t\r\n");
-                name = name.substr(first, last - first + 1);
-                auto normalized = NormalizeOperation(name);
-                if (normalized.empty() || !seen.insert(normalized).second) continue;
-                references.push_back({std::move(name), std::move(normalized), {}});
-            }
-            if (references.empty()) throw std::invalid_argument("Operation reference file is empty");
-
-            for (auto& reference : references) {
-                reference.embedding = embedder(reference.name);
-                if (reference.embedding.empty()) {
-                    throw std::runtime_error("Embedding model returned an empty operation embedding");
-                }
-            }
-            const auto embedding_size = references.front().embedding.size();
-            if (std::any_of(references.begin(), references.end(), [embedding_size](const Reference& reference) {
-                    return reference.embedding.size() != embedding_size;
-                })) {
-                throw std::runtime_error("Operation embeddings have different sizes");
-            }
+              min_score(minimum_score),
+              min_margin(margin_threshold),
+              ridge_alpha(alpha) {
+            Initialize(std::move(examples));
         }
 
         Impl(
-            const std::filesystem::path& operations_path,
+            const std::filesystem::path& examples_path,
             const std::filesystem::path& model_path,
-            double similarity_threshold,
-            double margin_threshold)
+            double minimum_score,
+            double margin_threshold,
+            double alpha)
             : model(std::make_unique<EmbeddingModel>(model_path)),
               embedder([this](std::string_view text) { return model->GetEmbedding(text); }),
-              min_similarity(similarity_threshold),
-              min_margin(margin_threshold) {
-            ValidateThresholds(min_similarity, min_margin);
-            auto names = ReadOperations(operations_path);
-            std::unordered_set<std::string> seen;
-            for (auto& name : names) {
-                const auto first = name.find_first_not_of(" \t\r\n");
-                if (first == std::string::npos) continue;
-                const auto last = name.find_last_not_of(" \t\r\n");
-                name = name.substr(first, last - first + 1);
-                auto normalized = NormalizeOperation(name);
-                if (normalized.empty() || !seen.insert(normalized).second) continue;
-                references.push_back({std::move(name), std::move(normalized), {}});
-            }
-            if (references.empty()) throw std::invalid_argument("Operation reference file is empty");
+              min_score(minimum_score),
+              min_margin(margin_threshold),
+              ridge_alpha(alpha) {
+            Initialize(ReadTrainingExamples(examples_path));
+        }
 
-            for (auto& reference : references) reference.embedding = embedder(reference.name);
-            const auto embedding_size = references.front().embedding.size();
-            if (embedding_size == 0 ||
-                std::any_of(references.begin(), references.end(), [embedding_size](const Reference& reference) {
-                    return reference.embedding.size() != embedding_size;
-                })) {
-                throw std::runtime_error("Operation embeddings have invalid sizes");
+        void Initialize(std::vector<TrainingExample> examples) {
+            ValidateThresholds(min_score, min_margin, ridge_alpha);
+            if (!embedder) throw std::invalid_argument("Classifier embedder must be set");
+
+            std::unordered_map<std::string, std::size_t> category_indices;
+            std::unordered_map<std::string, std::size_t> example_labels;
+            std::vector<TrainingRow> rows;
+            bool has_unknown = false;
+            std::size_t embedding_size = 0;
+
+            for (auto& example : examples) {
+                example.category = Trim(std::move(example.category));
+                example.text = Trim(std::move(example.text));
+                const auto category_key = NormalizeText(example.category);
+                const auto example_key = NormalizeText(example.text);
+                if (category_key.empty() || example_key.empty()) continue;
+
+                auto [category_it, inserted] = category_indices.emplace(category_key, categories.size());
+                if (inserted) categories.push_back(example.category);
+                const auto category_index = category_it->second;
+                has_unknown = has_unknown || category_key == "unknown";
+
+                if (const auto duplicate = example_labels.find(example_key); duplicate != example_labels.end()) {
+                    if (duplicate->second != category_index) {
+                        throw std::invalid_argument("A training phrase belongs to multiple categories");
+                    }
+                    continue;
+                }
+                example_labels.emplace(example_key, category_index);
+
+                auto embedding = NormalizeEmbedding(embedder(example.text));
+                if (embedding_size == 0) {
+                    embedding_size = embedding.size();
+                } else if (embedding.size() != embedding_size) {
+                    throw std::runtime_error("Training embeddings have different sizes");
+                }
+                rows.push_back({category_index, std::move(embedding)});
+            }
+
+            if (!has_unknown) throw std::invalid_argument("Ridge training data must include the unknown category");
+            if (categories.size() < 2 || rows.size() < categories.size()) {
+                throw std::invalid_argument("Ridge training data must contain examples for multiple categories");
+            }
+            for (std::size_t category_index = 0; category_index < categories.size(); ++category_index) {
+                if (std::none_of(rows.begin(), rows.end(), [category_index](const TrainingRow& row) {
+                        return row.category_index == category_index;
+                    })) {
+                    throw std::invalid_argument("Every Ridge category must have a training example");
+                }
+            }
+
+            Train(rows, embedding_size);
+        }
+
+        void Train(const std::vector<TrainingRow>& rows, std::size_t embedding_size) {
+            const auto sample_count = rows.size();
+            const auto category_count = categories.size();
+            std::vector<std::vector<double>> gram(sample_count, std::vector<double>(sample_count, 0.0));
+            for (std::size_t i = 0; i < sample_count; ++i) {
+                for (std::size_t j = 0; j <= i; ++j) {
+                    double dot = 0.0;
+                    for (std::size_t dimension = 0; dimension < embedding_size; ++dimension) {
+                        dot += static_cast<double>(rows[i].embedding[dimension]) * rows[j].embedding[dimension];
+                    }
+                    gram[i][j] = dot;
+                    gram[j][i] = dot;
+                }
+                gram[i][i] += ridge_alpha;
+            }
+
+            // Dual Ridge solution: (X X^T + alpha I) A = Y, then W = X^T A.
+            std::vector<std::vector<double>> lower(sample_count, std::vector<double>(sample_count, 0.0));
+            for (std::size_t i = 0; i < sample_count; ++i) {
+                for (std::size_t j = 0; j <= i; ++j) {
+                    double value = gram[i][j];
+                    for (std::size_t k = 0; k < j; ++k) value -= lower[i][k] * lower[j][k];
+                    if (i == j) {
+                        if (value <= 0.0 || !std::isfinite(value)) {
+                            throw std::runtime_error("Ridge Gram matrix is not positive definite");
+                        }
+                        lower[i][j] = std::sqrt(value);
+                    } else {
+                        lower[i][j] = value / lower[j][j];
+                    }
+                }
+            }
+
+            std::vector<std::vector<double>> dual(sample_count, std::vector<double>(category_count, 0.0));
+            for (std::size_t category_index = 0; category_index < category_count; ++category_index) {
+                std::vector<double> forward(sample_count, 0.0);
+                for (std::size_t i = 0; i < sample_count; ++i) {
+                    double value = rows[i].category_index == category_index ? 1.0 : 0.0;
+                    for (std::size_t j = 0; j < i; ++j) value -= lower[i][j] * forward[j];
+                    forward[i] = value / lower[i][i];
+                }
+                for (std::size_t reverse = sample_count; reverse-- > 0;) {
+                    double value = forward[reverse];
+                    for (std::size_t j = reverse + 1; j < sample_count; ++j) {
+                        value -= lower[j][reverse] * dual[j][category_index];
+                    }
+                    dual[reverse][category_index] = value / lower[reverse][reverse];
+                }
+            }
+
+            weights.assign(category_count, std::vector<double>(embedding_size, 0.0));
+            for (std::size_t sample = 0; sample < sample_count; ++sample) {
+                for (std::size_t category_index = 0; category_index < category_count; ++category_index) {
+                    const auto coefficient = dual[sample][category_index];
+                    for (std::size_t dimension = 0; dimension < embedding_size; ++dimension) {
+                        weights[category_index][dimension] += coefficient * rows[sample].embedding[dimension];
+                    }
+                }
             }
         }
 
         std::string Classify(std::string_view operation) {
-            const auto normalized = NormalizeOperation(std::string(operation));
+            const auto normalized = NormalizeText(std::string(operation));
             if (normalized.empty()) return "unknown";
 
             std::lock_guard lock(mutex);
@@ -188,37 +284,33 @@ namespace prices {
                 return cached->second;
             }
 
-            for (const auto& reference : references) {
-                if (normalized == reference.normalized_name) {
-                    classification_cache.emplace(normalized, reference.name);
-                    return reference.name;
+            const auto query = NormalizeEmbedding(embedder(operation));
+            if (query.size() != weights.front().size()) {
+                throw std::runtime_error("Query and training embeddings have different sizes");
+            }
+
+            std::size_t best_index = 0;
+            double best_score = -std::numeric_limits<double>::infinity();
+            double second_score = -std::numeric_limits<double>::infinity();
+            for (std::size_t category_index = 0; category_index < weights.size(); ++category_index) {
+                double score = 0.0;
+                for (std::size_t dimension = 0; dimension < query.size(); ++dimension) {
+                    score += weights[category_index][dimension] * query[dimension];
                 }
-            }
-
-            const auto query_embedding = embedder(operation);
-            if (query_embedding.empty() || query_embedding.size() != references.front().embedding.size()) {
-                classification_cache.emplace(normalized, "unknown");
-                return "unknown";
-            }
-
-            double best_score = -2.0;
-            double second_score = -2.0;
-            const Reference* best = nullptr;
-            for (const auto& reference : references) {
-                const auto score = CosineSimilarity(query_embedding, reference.embedding);
                 if (score > best_score) {
                     second_score = best_score;
                     best_score = score;
-                    best = &reference;
+                    best_index = category_index;
                 } else if (score > second_score) {
                     second_score = score;
                 }
             }
 
+            const auto category_key = NormalizeText(categories[best_index]);
             std::string result = "unknown";
-            if (best != nullptr && best_score >= min_similarity &&
-                (second_score < -1.0 || best_score - second_score >= min_margin)) {
-                result = best->name;
+            if (category_key == "unknown" ||
+                (best_score >= min_score && best_score - second_score >= min_margin)) {
+                result = categories[best_index];
             }
             classification_cache.emplace(normalized, result);
             return result;
@@ -226,19 +318,21 @@ namespace prices {
     };
 
     Classifier::Classifier(
-        const std::filesystem::path& operations_path,
+        const std::filesystem::path& examples_path,
         const std::filesystem::path& model_path,
-        double min_similarity,
-        double min_margin)
-        : impl_(std::make_unique<Impl>(operations_path, model_path, min_similarity, min_margin)) {}
+        double min_score,
+        double min_margin,
+        double ridge_alpha)
+        : impl_(std::make_unique<Impl>(examples_path, model_path, min_score, min_margin, ridge_alpha)) {}
 
     Classifier::Classifier(
-        std::vector<std::string> reference_operations,
+        std::vector<TrainingExample> training_examples,
         Embedder embedder,
-        double min_similarity,
-        double min_margin)
+        double min_score,
+        double min_margin,
+        double ridge_alpha)
         : impl_(std::make_unique<Impl>(
-              std::move(reference_operations), std::move(embedder), min_similarity, min_margin)) {}
+              std::move(training_examples), std::move(embedder), min_score, min_margin, ridge_alpha)) {}
 
     Classifier::~Classifier() = default;
     Classifier::Classifier(Classifier&&) noexcept = default;
