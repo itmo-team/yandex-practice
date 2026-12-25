@@ -34,7 +34,7 @@ target_link_libraries(price-normalizer
 )
 
 if(BUILD_TESTING)
-    add_executable(normalizer-check normalizer_check.cpp)
+    add_executable(normalizer-check "${PROJECT_SOURCE_DIR}/tests/normalizer/normalizer.cpp")
     target_link_libraries(normalizer-check PRIVATE price-normalizer)
     foreach(test_group IN ITEMS prices units conditions composition classification normalize invalid)
         add_test(
@@ -43,13 +43,14 @@ if(BUILD_TESTING)
         )
     endforeach()
 
-    add_executable(normalizer-classifier-check classifier_model_check.cpp)
+    add_executable(normalizer-classifier-check "${PROJECT_SOURCE_DIR}/tests/normalizer/classifier_model.cpp")
     target_link_libraries(normalizer-classifier-check PRIVATE price-normalizer)
     add_test(
         NAME normalizer-classifier-model
         COMMAND normalizer-classifier-check
             "${PROJECT_SOURCE_DIR}/models/embedding.gguf"
-            "${PROJECT_SOURCE_DIR}/data/operations.json"
+            "${PROJECT_SOURCE_DIR}/tests/normalizer/training.json"
+            "${PROJECT_SOURCE_DIR}/tests/normalizer/operations.json"
     )
     set_tests_properties(normalizer-classifier-model PROPERTIES SKIP_RETURN_CODE 77)
 endif()
