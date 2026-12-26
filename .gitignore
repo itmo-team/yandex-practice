@@ -1,0 +1,11 @@
+/build/
+/cmake-build-*/
+/models/*
+!/models/.gitkeep
+.vscode
+
+/var/
+/logs/
+/data/pages/
+
+.DS_Store

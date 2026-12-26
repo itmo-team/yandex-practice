@@ -1,0 +1,10 @@
+{
+    "sources_path": "data/sources.csv",
+    "operations_path": "data/operations.json",
+    "model_path": "models/embedding.gguf",
+    "database_path": "var/prices.db",
+    "storage_path": "var/pages",
+    "log_path": "logs/app.log",
+    "batch_size": 100,
+    "rules_version": "1.0"
+}
